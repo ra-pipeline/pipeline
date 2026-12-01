@@ -982,6 +982,7 @@ def applycal_score_additional_flagged(ms, band_stats, cgc_fields, target_fields)
 def applycal_score_target_vs_cgc_additional(ms, band_stats, cgc_fields, target_fields):
     """Compare the fraction of data newly flagged by applycal on each science target to that of the CGCs."""
     ratio_limit = 1.1
+    min_target_frac = 0.01
 
     scores = []
     for band, stats in band_stats.items():
@@ -998,14 +999,19 @@ def applycal_score_target_vs_cgc_additional(ms, band_stats, cgc_fields, target_f
         if not target_fracs:
             continue
 
-        flagged_targets = {field: frac for field, frac in target_fracs.items() if frac > ratio_limit * cgc_frac}
+        flagged_targets = {
+            field: frac
+            for field, frac in target_fracs.items()
+            if frac > min_target_frac and frac > ratio_limit * cgc_frac
+        }
         shortmsg = f'Target vs. CGC newly flagged data ({band} band)'
         if flagged_targets:
             score = rendererutils.SCORE_THRESHOLD_ERROR
             details = ', '.join(f'{field} ({frac:.2%})' for field, frac in flagged_targets.items())
             longmsg = (
-                f'In {band} band, applycal newly flagged more than {ratio_limit} times the {cgc_frac:.2%} of '
-                f'the complex gain calibrator data on science target {details}.'
+                f'In {band} band, applycal newly flagged more than {min_target_frac:.0%} of the data, and more '
+                f'than {ratio_limit} times the {cgc_frac:.2%} of the complex gain calibrator data, on science '
+                f'target {details}.'
             )
             field_ids = {f.id for f in ms.get_fields(intent='TARGET') if utils.dequote(f.name) in flagged_targets}
             applies_to = pqa.TargetDataSelection(vis={ms.basename}, intent={'TARGET'}, field=field_ids)

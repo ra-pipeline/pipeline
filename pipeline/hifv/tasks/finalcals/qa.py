@@ -110,7 +110,7 @@ class ApplycalsQAHandler(pqa.QAPlugin):
             # If >30% of additional data flagged per science target or per CGC (in any band): QA score < 0.5
             scores.extend(qacalc.applycal_score_additional_flagged(ms, band_stats, cgc_fields, target_fields))
 
-            # If target flag change percentage > 1.1x the CGC flagging change: QA score < 0.5
+            # If target flag change percentage > 1.1x the CGC flagging change (and > 1%): QA score < 0.5
             scores.extend(qacalc.applycal_score_target_vs_cgc_additional(ms, band_stats, cgc_fields, target_fields))
 
             # If spectral line windows become completely flagged on science target: QA score < 0.5
