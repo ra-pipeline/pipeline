@@ -24,7 +24,7 @@ class CompressedObj:
         protocol: int = pickle.HIGHEST_PROTOCOL,
         compresslevel: int = 9,
     ):
-        """Generate compressed object instance from given object.
+        """Generate compressed object instance from a given object.
 
         Compression is done by serializing the object with pickle
         and then compressing the serialized data with bz2 module.
