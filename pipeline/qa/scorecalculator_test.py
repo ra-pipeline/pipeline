@@ -309,15 +309,32 @@ def test_applycal_score_additional_flagged_no_data(cgc_fields, target_fields, ba
         ((0, 10, 100), (0, 11, 100), [rendererutils.SCORE_THRESHOLD_OPTIMAL]),
         ((0, 10, 100), (0, 12, 100), [rendererutils.SCORE_THRESHOLD_ERROR]),
         ((0, 0, 100), (0, 0, 100), [rendererutils.SCORE_THRESHOLD_OPTIMAL]),
+        # target change above 1.1x the CGC change but below the 1% floor
+        ((0, 0, 10000), (0, 11, 10000), [rendererutils.SCORE_THRESHOLD_OPTIMAL]),
         # no CGC data in the band
         ((0, 0, 0), (0, 10, 100), []),
     ]
 )
 def test_applycal_score_target_vs_cgc_additional(cgc_counts, target_counts, expected):
-    """Test applycal_score_target_vs_cgc_additional against the 1.1x target vs. CGC limit."""
+    """Test applycal_score_target_vs_cgc_additional against the 1.1x target vs. CGC limit and 1% floor."""
     band_stats = {'L': {'CGC': {'spw': {0: cgc_counts}}, 'T1': {'spw': {0: target_counts}}}}
     scores = qacalc.applycal_score_target_vs_cgc_additional(MagicMock(), band_stats, ['CGC'], ['T1'])
     assert [s.score for s in scores] == expected
+
+
+def test_applycal_score_target_vs_cgc_additional_per_target():
+    """Each science target is compared to the CGCs individually, not summed with the other targets."""
+    band_stats = {
+        'L': {
+            'CGC': {'spw': {0: (0, 10, 100)}},
+            'T1': {'spw': {0: (0, 20, 100)}},
+            'T2': {'spw': {0: (0, 0, 100)}},
+        }
+    }
+    scores = qacalc.applycal_score_target_vs_cgc_additional(MagicMock(), band_stats, ['CGC'], ['T1', 'T2'])
+    assert [s.score for s in scores] == [rendererutils.SCORE_THRESHOLD_ERROR]
+    assert 'T1' in scores[0].longmsg
+    assert 'T2' not in scores[0].longmsg
 
 
 @pytest.mark.parametrize(
