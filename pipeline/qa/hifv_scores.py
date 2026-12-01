@@ -980,40 +980,48 @@ def applycal_score_additional_flagged(ms, band_stats, cgc_fields, target_fields)
 
 @log_qa
 def applycal_score_target_vs_cgc_additional(ms, band_stats, cgc_fields, target_fields):
-    """Compare the fraction of science target and CGC data newly flagged by applycal in each band."""
+    """Compare the fraction of data newly flagged by applycal on each science target to that of the CGCs."""
     ratio_limit = 1.1
 
     scores = []
     for band, stats in band_stats.items():
-        target_before, target_after, target_total = utils.sum_flag_counts(stats, 'spw', fields=target_fields)
         cgc_before, cgc_after, cgc_total = utils.sum_flag_counts(stats, 'spw', fields=cgc_fields)
-        if not target_total or not cgc_total:
+        if not cgc_total:
             continue
-        target_frac = (target_after - target_before) / target_total
         cgc_frac = (cgc_after - cgc_before) / cgc_total
 
-        if target_frac > ratio_limit * cgc_frac:
+        target_fracs = {}
+        for field in target_fields:
+            before, after, total = utils.sum_flag_counts(stats, 'spw', fields=[field])
+            if total:
+                target_fracs[field] = (after - before) / total
+        if not target_fracs:
+            continue
+
+        flagged_targets = {field: frac for field, frac in target_fracs.items() if frac > ratio_limit * cgc_frac}
+        shortmsg = f'Target vs. CGC newly flagged data ({band} band)'
+        if flagged_targets:
             score = rendererutils.SCORE_THRESHOLD_ERROR
+            details = ', '.join(f'{field} ({frac:.2%})' for field, frac in flagged_targets.items())
             longmsg = (
-                f'In {band} band, applycal newly flagged {target_frac:.2%} of the '
-                f'science target data, more than {ratio_limit} times the {cgc_frac:.2%} of the complex '
-                f'gain calibrator data.'
+                f'In {band} band, applycal newly flagged more than {ratio_limit} times the {cgc_frac:.2%} of '
+                f'the complex gain calibrator data on science target {details}.'
             )
-            shortmsg = f'Target vs. CGC newly flagged data ({band} band)'
+            field_ids = {f.id for f in ms.get_fields(intent='TARGET') if utils.dequote(f.name) in flagged_targets}
+            applies_to = pqa.TargetDataSelection(vis={ms.basename}, intent={'TARGET'}, field=field_ids)
         else:
             score = rendererutils.SCORE_THRESHOLD_OPTIMAL
             longmsg = (
-                f'In {band} band, applycal newly flagged {target_frac:.2%} of the '
-                f'science target data and {cgc_frac:.2%} of the complex gain calibrator data.'
+                f'In {band} band, applycal newly flagged at most {max(target_fracs.values()):.2%} of the data '
+                f'of any science target and {cgc_frac:.2%} of the complex gain calibrator data.'
             )
-            shortmsg = f'Target vs. CGC newly flagged data ({band} band)'
+            applies_to = pqa.TargetDataSelection(vis={ms.basename}, intent={'PHASE', 'TARGET'})
 
         origin = pqa.QAOrigin(
             metric_name='score_vla_applycal_target_vs_cgc_additional_flagged',
-            metric_score=target_frac - cgc_frac,
-            metric_units='Fraction of target minus fraction of CGC data newly flagged',
+            metric_score=max(target_fracs.values()) - cgc_frac,
+            metric_units='Largest fraction of science target minus fraction of CGC data newly flagged',
         )
-        applies_to = pqa.TargetDataSelection(vis={ms.basename}, intent={'PHASE', 'TARGET'})
         scores.append(
             pqa.QAScore(
                 score, longmsg=longmsg, shortmsg=shortmsg, vis=ms.basename, origin=origin, applies_to=applies_to
