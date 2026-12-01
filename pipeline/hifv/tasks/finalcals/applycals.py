@@ -309,7 +309,8 @@ class Applycals(applycal.SerialIFApplycal):
         if inputs.flagsum:
             result.summaries = [stats_before, stats_after]
             result.band_flag_stats = {band: self._merge_flag_counts(band_stats_before[band], band_stats_after[band])
-                                      for band in band_spws}
+                                      for band in band_spws
+                                      if band in band_stats_before and band in band_stats_after}
 
         # Flagging stats by spw and antenna
         if inputs.flagsum and inputs.flagdetailedsum:
@@ -390,19 +391,26 @@ class Applycals(applycal.SerialIFApplycal):
         Returns:
             The flagdata summary of the whole MS, and the per-field summary of each band.
         """
-        bands = list(band_spws)
         flagcmds = ["mode='summary' name='summary'"]
-        flagcmds.extend(f"mode='summary' spw='{','.join(str(spw) for spw in band_spws[band])}' fieldcnt=True "
-                        f"name='band_{band}'" for band in bands)
+        flagcmds.extend(f"mode='summary' spw='{','.join(str(spw) for spw in spws)}' fieldcnt=True "
+                        f"name='band_{band}'" for band, spws in band_spws.items())
         job = casa_tasks.flagdata(vis=self.inputs.vis, mode='list', inpfile=flagcmds, flagbackup=False)
         reports = self._executor.execute(job)
 
         # flagdata does not nest the report when there is only one
-        if len(flagcmds) == 1:
+        if 'name' in reports:
             reports = {'report0': reports}
 
-        stats = reports['report0']
-        band_stats = {band: reports[f'report{i + 1}'] for i, band in enumerate(bands)}
+        # match reports by name, as flagdata can skip a summary and renumber the rest
+        reports_by_name = {report['name']: report for report in reports.values()}
+        stats = reports_by_name['summary']
+        band_stats = {}
+        for band in band_spws:
+            report = reports_by_name.get(f'band_{band}')
+            if report is None:
+                LOG.warning(f'{self.inputs.vis}: no flagging summary returned for {band} band')
+                continue
+            band_stats[band] = report
         return stats, band_stats
 
     @staticmethod
