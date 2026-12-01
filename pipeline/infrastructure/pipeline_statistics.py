@@ -298,10 +298,11 @@ def n_eb(context) -> str:
 
 
 def stage_duration(context) -> list:
-    #TODO: copied from htmlrenderer.py. Should be pulled out into a common function.
+    # TODO: copied from htmlrenderer.py. Should be pulled out into a common function.
+    # TODO: is this still correct after the update to the timetracker db? 
 
-    ## Obtain time duration of tasks by the difference of start times from successive tasks.
-    ## The end time of the last task is tentatively defined as the time of current time.
+    # Obtain time duration of tasks by the difference of start times from successive tasks.
+    # The end time of the last task is tentatively defined as the time of current time.
 
     timestamps = [r.read().timestamps.start for r in context.results]
 
@@ -357,7 +358,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc='Proposal id number',
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p1)
 
     p2 = PipelineStatistic(
@@ -366,7 +368,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="pipeline version string",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p2)
 
     p3 = PipelineStatistic(
@@ -375,7 +378,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="recipe name",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p3)
 
     p4 = PipelineStatistic(
@@ -384,7 +388,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="casa version string",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p4)
 
     p5 = PipelineStatistic(
@@ -393,7 +398,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="Member Obs Unit Set ID",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p5)
 
     p6 = PipelineStatistic(
@@ -413,7 +419,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="Band(s) used in observations.",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p7)
 
     science_source_names = sorted({source.name for source in ms_list[0].sources if 'TARGET' in source.intents})
@@ -1898,6 +1905,19 @@ def _plain_sorted(values) -> list:
     return sorted(_plain(v) for v in values)
 
 
+# QA score data selection: stats file field name -> TargetDataSelection attribute
+# vis is used but handled separately
+_QA_SELECTION_FIELDS = {
+    'sessions': 'session',
+    'scans': 'scan',
+    'fields': 'field',
+    'spws': 'spw',
+    'intents': 'intent',
+    'ants': 'ant',
+    'pols': 'pol',
+}
+
+
 def extract_qa_score_regression(result: Results) -> list:
     """Extract QA scores from a TaskResults object, package them into stats objects, and return them in a list.
 
@@ -1905,9 +1925,8 @@ def extract_qa_score_regression(result: Results) -> list:
         result: TaskResults Object containing QA pool data to be processed.
 
     Returns:
-        dict: list of PipelineStatistic objects representing the extracted QA scores
+        list of (stage number, QA score dict) tuples, one per QA score in the result's pool
     """
-    # TODO: Consider adding applies_to or other QA Score info
     # TODO: This approach adapts the regression test approach to json. A better solution may exist.
 
     qa = []
@@ -1915,15 +1934,6 @@ def extract_qa_score_regression(result: Results) -> list:
     # Iterate through each QA score in the result's pool
     for qa_score in result.qa.pool:
         individual_score_dict = {}
-
-        # Extract and normalize metric name for use in keys
-        metric_name = qa_score.origin.metric_name
-
-        # Remove all non-word characters (everything except numbers and letters)
-        metric_name = re.sub(r"[^\w\s]", '', metric_name)
-
-        # Replace all whitespace with a single dash
-        metric_name = re.sub(r"\s+", '-', metric_name)
 
         metric_score, score_value = qa_score.origin.metric_score, qa_score.score
 
@@ -1933,13 +1943,14 @@ def extract_qa_score_regression(result: Results) -> list:
         if isinstance(score_value, np.generic):
             score_value = score_value.item()
 
-        individual_score_dict['metric_name'] = metric_name
+        individual_score_dict['metric_name'] = qa_score.origin.metric_name
         individual_score_dict['metric'] = metric_score
         individual_score_dict['score'] = score_value
+
         applies_to = qa_score.applies_to
-        individual_score_dict['vis'] = sorted(os.path.basename(v) for v in applies_to.vis) if applies_to else []
-        individual_score_dict['fields'] = _plain_sorted(applies_to.field) if applies_to else []
-        individual_score_dict['spws'] = _plain_sorted(applies_to.spw) if applies_to else []
+        individual_score_dict['vis'] = sorted(os.path.basename(v) for v in applies_to.vis)
+        for field_name, selection_attr in _QA_SELECTION_FIELDS.items():
+            individual_score_dict[field_name] = _plain_sorted(getattr(applies_to, selection_attr))
 
         qa.append((result.stage_number, individual_score_dict))
 
@@ -1976,6 +1987,16 @@ def get_stats_from_results(context: Context, stats_collection: PipelineStatsColl
             stats_collection.add_stat(stat, eb=eb, level=stat.level, mous=mous)
 
 
+def _qa_sort_key(qa_entry: dict) -> str:
+    """Return a sort key for a QA score dict: its identity, then its score and metric to order exact duplicates.
+
+    The key is JSON text so that values of different types (e.g. a metric of 'N/A' or a float, a score of None)
+    can always be compared.
+    """
+    key_values = [qa_entry[field] for field in QA_IDENTITY_FIELDS] + [qa_entry['score'], qa_entry['metric']]
+    return json.dumps(key_values, default=str)
+
+
 def serialize_qa(context: Context) -> dict:
     """Extract QA scores from all results and add to stages"""
     qa_dict = {}
@@ -1987,6 +2008,10 @@ def serialize_qa(context: Context) -> dict:
                 if not qa_dict.get(stage):
                     qa_dict[stage] = {"qa_scores": []}
                 qa_dict[stage]["qa_scores"].append(qa)
+
+    # Sort so the output doesn't depend on the order of the QA pool
+    for stage_qa in qa_dict.values():
+        stage_qa["qa_scores"].sort(key=_qa_sort_key)
 
     return qa_dict
 
