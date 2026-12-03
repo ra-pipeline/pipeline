@@ -420,7 +420,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=None,
                         observed_sensitivity=None))
-                sens_bw = 0.0
+                _bandwidth = 0.0
 
             if sensitivity_bandwidth is None:
                 sensitivity_bandwidth = cqa.quantity(_bandwidth, 'Hz')
