@@ -379,6 +379,9 @@ casashell = "==6.7.6.*"
 [tool.pixi.feature.casa677.pypi-dependencies]
 casashell = "==6.7.7.*"
 
+[tool.pixi.feature.casa680.pypi-dependencies]
+casashell = "==6.8.0.*"
+
 # Docs build extras
 [tool.pixi.feature.docs.dependencies]
 python = ">=3.12.16,<3.13"
@@ -410,3 +413,5 @@ casa676-py312 = ["casa676", "py312"]
 casa676-py313 = ["casa676", "py313"]
 casa677-py312 = ["casa677", "py312"]
 casa677-py313 = ["casa677", "py313"]
+casa680-py312 = ["casa680", "py312"]
+casa680-py313 = ["casa680", "py313"]

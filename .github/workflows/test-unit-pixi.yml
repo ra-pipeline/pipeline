@@ -36,10 +36,10 @@ jobs:
       matrix:
         pixi_env:
           - casa674-py312
-          - casa676-py312
-          - casa676-py313
           - casa677-py312
           - casa677-py313
+          - casa680-py312
+          - casa680-py313
     name: "Unit Testing (ubuntu-24.04, ${{ matrix.pixi_env }})"
 
     uses: ./.github/workflows/env-setup-run-template-pixi.yml
@@ -73,10 +73,10 @@ jobs:
       matrix:
         pixi_env:
           - casa674-py312
-          - casa676-py312
-          - casa676-py313
           - casa677-py312
           - casa677-py313
+          - casa680-py312
+          - casa680-py313
     name: "Unit Testing (macos-15, ${{ matrix.pixi_env }})"
 
     uses: ./.github/workflows/env-setup-run-template-pixi.yml
