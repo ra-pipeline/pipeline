@@ -30,6 +30,7 @@ __all__ = [
     'calc_vla_science_frac_total_flagged',
     'countbaddelays',
     'score_contdat_applied',
+    'score_finalcals_bp_phase_rms_outliers',
     'score_finalcals_bpcal_unflagged_time',
     'score_finalcals_median_delay',
     'score_flagged_ant_spw',
@@ -1006,5 +1007,120 @@ def score_finalcals_bpcal_unflagged_time(
         )
         applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=band_spws)
         scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
+
+    return scores
+
+
+def _bandpass_phase_rms(caltable: str, inner_fraction: float = 0.1) -> dict[tuple[int, int, int], list[float]]:
+    """Phase RMS (deg) across frequency of each antenna/spw/polarization in a bandpass (B) table.
+
+    Only unflagged channels in the inner part of the spw are used (the outer ``inner_fraction`` of
+    channels at each edge is left out, as in getBCalStatistics). The RMS is taken about the circular
+    mean phase, so solutions that cross +/-180 deg are handled. The result is keyed by
+    (antenna id, spw id, polarization index) and holds one value per table row, e.g. one per bandpass
+    calibrator field when several are solved; entries with no usable channels are left out.
+    """
+    with casa_tools.TableReader(caltable) as tb:
+        antennas = tb.getcol('ANTENNA1')
+        spws = tb.getcol('SPECTRAL_WINDOW_ID')
+        cparam = tb.getvarcol('CPARAM')  # the number of channels differs per spw
+        flags = tb.getvarcol('FLAG')
+
+    phase_rms = collections.defaultdict(list)
+    for key, data in cparam.items():
+        row = int(key[1:]) - 1
+        flag = flags[key]
+        npol, nchan = data.shape[0], data.shape[1]
+        chan_fraction = np.arange(nchan) / nchan
+        inner = (chan_fraction >= inner_fraction) & (chan_fraction < 1.0 - inner_fraction)
+        for ipol in range(npol):
+            values = data[ipol, :, 0][inner & ~flag[ipol, :, 0]]
+            values = values[np.abs(values) > 0]
+            if values.size == 0:
+                continue
+            unit = values / np.abs(values)
+            mean_phasor = np.mean(unit)
+            if np.abs(mean_phasor) == 0:
+                continue
+            dphase = np.angle(unit * np.conj(mean_phasor), deg=True)
+            phase_rms[(int(antennas[row]), int(spws[row]), ipol)].append(float(np.sqrt(np.mean(dphase**2))))
+
+    return dict(phase_rms)
+
+
+@log_qa
+def score_finalcals_bp_phase_rms_outliers(
+    ms,
+    caltable: str,
+    n_mad: float = 4.0,
+    mad_scale: float = 1.5,
+    min_excess_deg: float = 0.0,
+) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on bandpass phase RMS outlier antennas, per baseband and polarization.
+
+    PIPE-2585: for each antenna, spw and polarization, the phase RMS across frequency of the bandpass
+    solution is computed (inner channels only). Per baseband and polarization, each antenna's value is
+    the median over the baseband's spws. An antenna is an outlier if its value exceeds the median over
+    antennas by more than ``n_mad`` x scaled MAD (scaled MAD = ``mad_scale`` x MAD) and by more than
+    ``min_excess_deg`` degrees. Any outlier scores the baseband/polarization SCORE_THRESHOLD_ERROR (< 0.5).
+
+    The reference antenna (phase RMS exactly 0) is left out of the distribution. ``min_excess_deg`` = 0
+    disables the minimum excess. One score is returned per baseband and polarization with solutions in
+    the table. The exported metric is the number of outlier antennas.
+    """
+    phase_rms = _bandpass_phase_rms(caltable)
+    baseband_spws = ms.get_vla_baseband_spws(science_windows_only=True, return_select_list=False, warning=False)
+    antenna_names = {ant.id: ant.name for ant in ms.antennas}
+    scores = []
+
+    for band, basebands in baseband_spws.items():
+        for baseband, spw_infos in basebands.items():
+            bb_spws = sorted(spw_id for spw_info in spw_infos for spw_id in spw_info)
+            where = f'{band} band baseband {baseband}'
+            dd = ms.get_data_description(spw=bb_spws[0])
+
+            # polarization index -> antenna id -> phase RMS values (deg) over the baseband's spws
+            per_pol = collections.defaultdict(lambda: collections.defaultdict(list))
+            for (ant, spw, ipol), rms_values in phase_rms.items():
+                # all rows (e.g. several bandpass fields) are pooled; rms == 0: reference antenna
+                measured = [rms for rms in rms_values if rms > 0]
+                if spw in bb_spws and measured:
+                    per_pol[ipol][ant].extend(measured)
+
+            for ipol in sorted(per_pol):
+                try:
+                    pol = dd.get_polarization_label(ipol)
+                except Exception:
+                    pol = str(ipol)
+                ant_rms = {ant: float(np.median(values)) for ant, values in per_pol[ipol].items()}
+                values = np.array(list(ant_rms.values()))
+                median = float(np.median(values))
+                scaled_mad = mad_scale * float(np.median(np.abs(values - median)))
+                threshold = median + max(n_mad * scaled_mad, min_excess_deg)
+                outliers = sorted((ant for ant, rms in ant_rms.items() if rms > threshold), key=ant_rms.get, reverse=True)
+                stats = (
+                    f'median {median:.2f} deg over {len(ant_rms)} antennas, '
+                    f'scaled MAD {scaled_mad:.2f} deg, threshold {threshold:.2f} deg'
+                )
+
+                if outliers:
+                    score = rendererutils.SCORE_THRESHOLD_ERROR
+                    names = ', '.join(f'{antenna_names.get(ant, str(ant))} ({ant_rms[ant]:.2f} deg)' for ant in outliers)
+                    longmsg = f'Bandpass phase RMS outliers for polarization {pol} in {where}: {names} ({stats})'
+                    shortmsg = f'Bandpass phase RMS outliers in {where}'
+                else:
+                    score = 1.0
+                    longmsg = f'No bandpass phase RMS outliers for polarization {pol} in {where} ({stats})'
+                    shortmsg = f'No bandpass phase RMS outliers in {where}'
+
+                origin = pqa.QAOrigin(
+                    metric_name='score_finalcals_bp_phase_rms_outliers',
+                    metric_score=len(outliers),
+                    metric_units='antennas',
+                )
+                applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=set(bb_spws))
+                scores.append(
+                    pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to)
+                )
 
     return scores

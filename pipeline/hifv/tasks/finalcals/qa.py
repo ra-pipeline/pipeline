@@ -52,6 +52,14 @@ class FinalcalsQAHandler(pqa.QAPlugin):
                 LOG.warning('Unable to compute the finalcals BP calibrator unflagged time QA score for %s: %s',
                             m.basename, ex)
                 LOG.debug('Traceback for finalcals BP calibrator unflagged time QA score', exc_info=True)
+
+            # PIPE-2585: antennas with high bandpass phase RMS relative to the others, per baseband and polarization.
+            try:
+                scores.extend(qacalc.score_finalcals_bp_phase_rms_outliers(m, result.bpcaltable))
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals bandpass phase RMS outlier QA score for %s: %s',
+                            m.basename, ex)
+                LOG.debug('Traceback for finalcals bandpass phase RMS outlier QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
             scores = [

@@ -493,3 +493,154 @@ def test_score_finalcals_bpcal_unflagged_time_science_spws_only():
     scores = qacalc.score_finalcals_bpcal_unflagged_time(ms, flagged_soln, {'K': 10.0, 'U': 10.0})
 
     assert [s.applies_to.spw for s in scores] == [{0, 1}, {2, 3}]
+
+
+def _mock_bp_table(reader, rms_deg, nant=6, nchan=20, edge_phase_deg=None, flagged=(), nfield=1):
+    """Patch TableReader to serve a B table with K band spws 0-3 for nant antennas.
+
+    rms_deg(ant, spw, pol) gives the phase RMS: channel phases alternate between +rms and -rms. With
+    nfield > 1 the table holds one row per field for each antenna/spw (as when several bandpass
+    calibrator fields are solved), and rms_deg is called as rms_deg(ant, spw, pol, field).
+    edge_phase_deg, if given, puts that phase in the first channel (outside the inner 80%).
+    flagged lists (ant, spw, pol) entries whose channels are all flagged.
+    """
+    antennas, spws, cparam, flags = [], [], {}, {}
+    row = 0
+    for field in range(nfield):
+        for ant in range(nant):
+            for spw in range(4):
+                row += 1
+                data = np.ones((2, nchan, 1), dtype=complex)
+                flag = np.zeros((2, nchan, 1), dtype=bool)
+                for pol in range(2):
+                    rms = rms_deg(ant, spw, pol) if nfield == 1 else rms_deg(ant, spw, pol, field)
+                    signs = np.where(np.arange(nchan) % 2 == 0, 1.0, -1.0)
+                    data[pol, :, 0] = np.exp(1j * np.radians(signs * rms))
+                    if edge_phase_deg is not None:
+                        data[pol, 0, 0] = np.exp(1j * np.radians(edge_phase_deg))
+                    if (ant, spw, pol) in flagged:
+                        flag[pol] = True
+                antennas.append(ant)
+                spws.append(spw)
+                cparam[f'r{row}'] = data
+                flags[f'r{row}'] = flag
+    tb = reader.return_value.__enter__.return_value
+    tb.getcol.side_effect = {'ANTENNA1': np.array(antennas), 'SPECTRAL_WINDOW_ID': np.array(spws)}.__getitem__
+    tb.getvarcol.side_effect = {'CPARAM': cparam, 'FLAG': flags}.__getitem__
+
+
+def _mock_vla_ms_bp(nant=6):
+    ms = _mock_vla_ms_two_basebands()
+    antennas = []
+    for ant in range(nant):
+        antenna = MagicMock()
+        antenna.id = ant
+        antenna.name = f'ea{ant + 1:02d}'
+        antennas.append(antenna)
+    ms.antennas = antennas
+    return ms
+
+
+# Typical antennas: 2.0-2.5 deg phase RMS. With a sixth antenna at 4.0 deg: median 2.25, MAD 0.2,
+# scaled MAD 0.3, threshold 2.25 + 4 x 0.3 = 3.45 deg, so 4.0 deg is an outlier.
+_TYPICAL_RMS = [2.0, 2.1, 2.2, 2.3, 2.5]
+
+
+@pytest.mark.parametrize(
+    'last_rms, min_excess_deg, expected_scores',
+    [
+        # sixth antenna in line with the others
+        (2.2, 0.0, [1.0, 1.0, 1.0, 1.0]),
+        # a small excess is an outlier with the literal rule ...
+        (4.0, 0.0, [0.33, 1.0, 1.0, 1.0]),
+        # ... but not once a 5 deg minimum excess over the median is required
+        (4.0, 5.0, [1.0, 1.0, 1.0, 1.0]),
+    ],
+)
+def test_score_finalcals_bp_phase_rms_outliers(last_rms, min_excess_deg, expected_scores):
+    """PIPE-2585: an antenna with phase RMS > median + 4 x 1.5 x MAD gives a low score for that baseband/pol."""
+    from pipeline.qa import hifv_scores
+
+    def rms(ant, spw, pol):
+        if ant == 5 and spw in (0, 1) and pol == 0:
+            return last_rms
+        return _TYPICAL_RMS[ant % 5]
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_bp_table(reader, rms)
+        scores = qacalc.score_finalcals_bp_phase_rms_outliers(
+            _mock_vla_ms_bp(), 'finalBPcal.tbl', min_excess_deg=min_excess_deg
+        )
+
+    # one score per baseband per polarization: A1C1 RR, A1C1 LL, B1D1 RR, B1D1 LL
+    assert [s.score for s in scores] == expected_scores
+    assert [s.applies_to.spw for s in scores] == [{0, 1}, {0, 1}, {2, 3}, {2, 3}]
+    assert 'polarization RR in K band baseband A1C1' in scores[0].longmsg
+    assert 'polarization LL in K band baseband A1C1' in scores[1].longmsg
+    assert scores[0].origin.metric_units == 'antennas'
+    if expected_scores[0] < 1.0:
+        assert scores[0].longmsg.startswith(
+            f'Bandpass phase RMS outliers for polarization RR in K band baseband A1C1: ea06 ({last_rms:.2f} deg)'
+        )
+        assert scores[0].shortmsg == 'Bandpass phase RMS outliers in K band baseband A1C1'
+        assert scores[0].origin.metric_score == 1
+    else:
+        assert scores[0].longmsg.startswith('No bandpass phase RMS outliers for polarization RR')
+        assert scores[0].origin.metric_score == 0
+
+
+def test_score_finalcals_bp_phase_rms_outliers_ignores_edges_flags_and_refant():
+    """Edge channels, flagged solutions and the reference antenna (RMS 0) do not create or hide outliers."""
+    from pipeline.qa import hifv_scores
+
+    def rms(ant, spw, pol):
+        if ant == 0:
+            return 0.0  # reference antenna
+        if ant == 5:
+            return 30.0  # would be an outlier, but all its solutions are flagged
+        return _TYPICAL_RMS[ant % 5]
+
+    flagged = {(5, spw, pol) for spw in range(4) for pol in range(2)}
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_bp_table(reader, rms, edge_phase_deg=90.0, flagged=flagged)
+        scores = qacalc.score_finalcals_bp_phase_rms_outliers(_mock_vla_ms_bp(), 'finalBPcal.tbl')
+
+    assert [s.score for s in scores] == [1.0, 1.0, 1.0, 1.0]
+    # antennas 1-4 only: the reference antenna and the fully flagged antenna are left out
+    assert 'over 4 antennas' in scores[0].longmsg
+
+
+def test_bandpass_phase_rms_handles_phase_wrap():
+    """Phases scattered around +/-180 deg give the scatter, not ~180 deg."""
+    from pipeline.qa import hifv_scores
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_bp_table(reader, lambda ant, spw, pol: 3.0, nant=1)
+        tb = reader.return_value.__enter__.return_value
+        cparam = tb.getvarcol.side_effect('CPARAM')
+        for data in cparam.values():
+            data *= -1  # rotate every solution by 180 deg: phases now alternate 177 / -177 deg
+        result = hifv_scores._bandpass_phase_rms('finalBPcal.tbl')
+
+    assert all(len(values) == 1 and abs(values[0] - 3.0) < 1e-6 for values in result.values())
+
+
+def test_score_finalcals_bp_phase_rms_outliers_pools_bandpass_fields():
+    """With several bandpass fields, every field's solution is kept and pooled into the antenna's median."""
+    from pipeline.qa import hifv_scores
+
+    def rms(ant, spw, pol, field):
+        if ant == 5 and pol == 0 and field == 0:
+            return 20.0  # bad on the first field only; the second (last) field is fine
+        return _TYPICAL_RMS[ant % 5]
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_bp_table(reader, rms, nfield=2)
+        per_key = hifv_scores._bandpass_phase_rms('finalBPcal.tbl')
+        scores = qacalc.score_finalcals_bp_phase_rms_outliers(_mock_vla_ms_bp(), 'finalBPcal.tbl')
+
+    # both fields are kept for each antenna/spw/pol, instead of the last row replacing the first
+    assert sorted(per_key[(5, 0, 0)]) == [2.0, 20.0]
+    # ea06 RR: median of [20, 2, 20, 2] over spws and fields is 11 deg, an outlier in both basebands
+    assert [s.score for s in scores] == [0.33, 1.0, 0.33, 1.0]
+    assert 'ea06 (11.00 deg)' in scores[0].longmsg
