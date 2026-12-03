@@ -9,7 +9,7 @@ import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.sessionutils as sessionutils
 import pipeline.infrastructure.utils as utils
 import pipeline.infrastructure.vdp as vdp
-from pipeline.domain import DataType
+from pipeline.domain import DataType, SubMS
 from pipeline.hif.heuristics import imageparams_factory
 from pipeline.hif.tasks.makeimages.resultobjects import MakeImagesResult
 from pipeline.infrastructure import casa_tools, task_registry
@@ -815,8 +815,16 @@ class MakeImList(basetask.StandardTaskTemplate):
                 # The PI cube shall only be created if the PI bandwidth is greater
                 # than 4 times the nbin averaged bandwidth used in the default cube
                 ref_ms = inputs.context.observing_run.get_ms(inputs.vis[0])
-                real_repr_spw = inputs.context.observing_run.virtual2real_spw_id(repr_spw, ref_ms)
-                physicalBW_of_1chan_Hz = float(ref_ms.get_spectral_window(real_repr_spw).channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)
+                repr_ms = getattr(ref_ms, 'parent_ms', ref_ms)
+                real_repr_spw = inputs.context.observing_run.virtual2real_spw_id(repr_spw, repr_ms)
+                physicalBW_of_1chan_Hz = float(
+                    repr_ms
+                    .get_spectral_window(real_repr_spw)
+                    .channels[0]
+                    .getWidth()
+                    .convert_to(measures.FrequencyUnits.HERTZ)
+                    .value
+                )
                 repr_spw_nbin_bw_Hz = repr_spw_nbin * physicalBW_of_1chan_Hz
                 reprBW_Hz = qaTool.getvalue(qaTool.convert(repr_target[2], 'Hz'))
 
@@ -1484,7 +1492,11 @@ class MakeImList(basetask.StandardTaskTemplate):
                                 if local_selected_datatype is None:
                                     expected_num_targets -= 1
                                     LOG.warning(
-                                        f'Data type {selected_datatype_str} is not available for field {field_intent[0]} SPW {adjusted_spwspec} in the chosen vis list. Skipping imaging target.')
+                                        'Data type %s is not available for field %s SPW %s in the chosen vis list. Skipping imaging target.',
+                                        selected_datatype_str,
+                                        field_intent[0],
+                                        adjusted_spwspec,
+                                    )
                                     continue
 
                                 local_selected_datatype_str = local_selected_datatype.name
@@ -1494,19 +1506,30 @@ class MakeImList(basetask.StandardTaskTemplate):
                                 if local_selected_datatype_str != selected_datatype_str:
                                     if automatic_datatype_choice:
                                         LOG.warning(
-                                            f'Data type {selected_datatype_str} is not available for field {field_intent[0]} SPW {adjusted_spwspec}. Falling back to data type {local_selected_datatype_str}.')
+                                            'Data type %s is not available for field %s SPW %s. Falling back to data type %s.',
+                                            selected_datatype_str,
+                                            field_intent[0],
+                                            adjusted_spwspec,
+                                            local_selected_datatype_str,
+                                        )
                                         local_selected_datatype_info = f'{local_selected_datatype_str} instead of {selected_datatype_str} due to source/spw selection'
                                     else:
                                         # Manually selected data type unavailable -> skip making an imaging target
                                         expected_num_targets -= 1
                                         LOG.warning(
-                                            f'Data type {selected_datatype_str} is not available for field {field_intent[0]} SPW {adjusted_spwspec} in the chosen vis list. Skipping imaging target.')
+                                            'Data type %s is not available for field %s SPW %s in the chosen vis list. Skipping imaging target.',
+                                            selected_datatype_str,
+                                            field_intent[0],
+                                            adjusted_spwspec,
+                                        )
                                         continue
 
                                 if local_columns != []:
                                     if not all(local_column == local_columns[0] for local_column in local_columns):
                                         LOG.warning(
-                                            f'Data type based column selection changes among MSes: {",".join(f"{k.basename}: {v}" for k, v in local_ms_objects_and_columns.items())}.')
+                                            'Data type based column selection changes among MSes: %s.',
+                                            ','.join(f'{k.basename}: {v}' for k, v in local_ms_objects_and_columns.items()),
+                                        )
 
                                 if local_columns != []:
                                     if local_columns[0] == 'DATA':
@@ -1514,26 +1537,51 @@ class MakeImList(basetask.StandardTaskTemplate):
                                     elif local_columns[0] == 'CORRECTED_DATA':
                                         local_datacolumn = 'corrected'
                                     else:
-                                        LOG.warning(f'Unknown column name {local_columns[0]}')
+                                        LOG.warning('Unknown column name %s', local_columns[0])
                                         local_datacolumn = ''
                                 else:
-                                    LOG.warning(f'Empty list of columns')
+                                    LOG.warning('Empty list of columns')
                                     local_datacolumn = ''
 
                                 datacolumn = local_datacolumn
 
-                                if not inputs.per_eb and original_vislist_field_intent_spw_combinations[field_intent]['vislist'] != [k.basename for k in local_ms_objects_and_columns.keys()]:
-                                    vislist_field_intent_spw_combinations[field_intent]['vislist'] = [k.basename for k in local_ms_objects_and_columns.keys()]
-                                    if automatic_datatype_choice and local_selected_datatype_str != selected_datatype_str:
+                                parent_ms_basenames = [
+                                    getattr(k, 'parent_ms', k).basename for k in local_ms_objects_and_columns.keys()
+                                ]
+                                seen = set()
+                                parent_ms_basenames = [b for b in parent_ms_basenames if not (b in seen or seen.add(b))]
+
+                                if (
+                                    not inputs.per_eb
+                                    and original_vislist_field_intent_spw_combinations[field_intent]['vislist']
+                                    != parent_ms_basenames
+                                ):
+                                    vislist_field_intent_spw_combinations[field_intent]['vislist'] = parent_ms_basenames
+                                    if (
+                                        automatic_datatype_choice
+                                        and local_selected_datatype_str != selected_datatype_str
+                                    ):
                                         LOG.warning(
-                                            f'''Modifying vis list from {original_vislist_field_intent_spw_combinations[field_intent]['vislist']} to {vislist_field_intent_spw_combinations[field_intent]['vislist']} for fallback data type {local_selected_datatype_str}.''')
+                                            'Modifying vis list from %s to %s for fallback data type %s.',
+                                            original_vislist_field_intent_spw_combinations[field_intent]['vislist'],
+                                            vislist_field_intent_spw_combinations[field_intent]['vislist'],
+                                            local_selected_datatype_str,
+                                        )
                                     else:
                                         LOG.warning(
-                                            f'''Modifying vis list from {original_vislist_field_intent_spw_combinations[field_intent]['vislist']} to {vislist_field_intent_spw_combinations[field_intent]['vislist']} for data type {local_selected_datatype_str}.''')
+                                            'Modifying vis list from %s to %s for data type %s.',
+                                            original_vislist_field_intent_spw_combinations[field_intent]['vislist'],
+                                            vislist_field_intent_spw_combinations[field_intent]['vislist'],
+                                            local_selected_datatype_str,
+                                        )
 
                                     if vislist_field_intent_spw_combinations[field_intent]['vislist'] == []:
                                         LOG.warning(
-                                            f'Empty vis list for field {field_intent[0]} specmode {specmode} data type {local_selected_datatype_str}. Skipping imaging target.')
+                                            'Empty vis list for field %s specmode %s data type %s. Skipping imaging target.',
+                                            field_intent[0],
+                                            specmode,
+                                            local_selected_datatype_str,
+                                        )
                                         continue
                             else:
                                 datacolumn = global_datacolumn
@@ -1656,13 +1704,55 @@ class MakeImList(basetask.StandardTaskTemplate):
                                     filtered_vislist = domain_filtered_vislist
                                 else:
                                     # Filter MSs with fully flagged field/spw selections
-                                    filtered_vislist = [v for v in domain_filtered_vislist if valid_data[v][field_intent][str(adjusted_spwspec)]]
+                                    def _is_valid_data(v, f_intent, spw_str):
+                                        if v in valid_data and f_intent in valid_data[v] and spw_str in valid_data[v][f_intent]:
+                                            return valid_data[v][f_intent][spw_str]
+                                        try:
+                                            ms_obj = inputs.context.observing_run.get_ms(v)
+                                        except KeyError:
+                                            ms_obj = None
+                                        parent = getattr(ms_obj, 'parent_ms', None)
+                                        if parent:
+                                            for p_key in (parent.basename, parent.name):
+                                                if p_key in valid_data and f_intent in valid_data[p_key] and spw_str in valid_data[p_key][f_intent]:
+                                                    return valid_data[p_key][f_intent][spw_str]
+                                        return False
 
-                                # Save the filtered vislist
+                                    filtered_vislist = [v for v in domain_filtered_vislist if _is_valid_data(v, field_intent, str(adjusted_spwspec))]
+
+                                # If logical parent MS or MS has child SubMS slices, expand filtered_vislist to physical SubMS paths
+                                final_vislist = []
+                                for v in filtered_vislist:
+                                    try:
+                                        ms_obj = inputs.context.observing_run.get_ms(v)
+                                    except KeyError:
+                                        ms_obj = None
+                                    if ms_obj and (
+                                        getattr(ms_obj, 'is_logical', False)
+                                        or (hasattr(ms_obj, 'has_subms') and ms_obj.has_subms())
+                                    ):
+                                        sub_paths = ms_obj.get_subms_paths(source=field_intent[0], spw=actual_spwspec)
+                                        if sub_paths and all(os.path.exists(p) for p in sub_paths):
+                                            final_vislist.extend([os.path.basename(p) for p in sub_paths])
+                                        else:
+                                            final_vislist.append(os.path.basename(v))
+                                    else:
+                                        final_vislist.append(os.path.basename(v))
+
+                                # Save the filtered vislist in heuristics
                                 if target_heuristics.vislist != filtered_vislist:
                                     LOG.warning(
-                                        f'''Modifying vis list from {target_heuristics.vislist} to {filtered_vislist}''')
+                                        'Modifying vis list from %s to %s',
+                                        target_heuristics.vislist,
+                                        filtered_vislist,
+                                    )
                                     target_heuristics.vislist = filtered_vislist
+
+                                if any(os.path.basename(v) != os.path.basename(p) for v, p in zip(filtered_vislist, final_vislist)) or len(filtered_vislist) != len(final_vislist):
+                                    LOG.info(
+                                        'Resolved physical SubMS vis list for target execution: %s',
+                                        final_vislist,
+                                    )
 
                                 # Get list of antenna IDs
                                 antenna_ids = target_heuristics.antenna_ids(inputs.intent)
@@ -1670,8 +1760,20 @@ class MakeImList(basetask.StandardTaskTemplate):
                                 #  baselines by default. The cross baselines with antennas not listed (for TARGET images
                                 #  the antennas with the minority antenna sizes are not listed) could be added in some
                                 #  future configurations by removing this character.
-                                antenna = [','.join(map(str, antenna_ids.get(os.path.basename(v), '')))+'&'
-                                           for v in filtered_vislist]
+                                def _get_antenna_ids_str(v):
+                                    bname = os.path.basename(v)
+                                    if bname in antenna_ids:
+                                        return ','.join(map(str, antenna_ids[bname]))
+                                    try:
+                                        ms_obj = inputs.context.observing_run.get_ms(v)
+                                    except KeyError:
+                                        ms_obj = None
+                                    parent = getattr(ms_obj, 'parent_ms', None)
+                                    if parent and parent.basename in antenna_ids:
+                                        return ','.join(map(str, antenna_ids[parent.basename]))
+                                    return ''
+
+                                antenna = [_get_antenna_ids_str(v) + '&' for v in final_vislist]
 
                                 drcorrect, maxthreshold = self._get_drcorrect_maxthreshold(
                                     field_intent[0], actual_spwspec, local_selected_datatype_str)
@@ -1738,7 +1840,7 @@ class MakeImList(basetask.StandardTaskTemplate):
                                     uvtaper=uvtaper,
                                     stokes=stokes,
                                     heuristics=target_heuristics,
-                                    vis=filtered_vislist,
+                                    vis=final_vislist,
                                     datacolumn=datacolumn,
                                     datatype=local_selected_datatype_str,
                                     datatype_info=local_selected_datatype_info,

@@ -6,6 +6,7 @@ import contextlib
 import glob
 import logging
 import os
+import re
 import shutil
 import time
 import traceback
@@ -1066,6 +1067,16 @@ def get_SNR_self_individual(
 
     SNR = max(selfcal_library['SNR_orig'], selfcal_library['intflux_orig'] / selfcal_library['e_intflux_orig'])
 
+    total_effective_bandwidth = sum(
+        selfcal_library[v]['per_spw_stats'][selfcal_library['spw_map'][s][v]]['effective_bandwidth']
+        for s in selfcal_library['spw_map']
+        for v in [next((v for v in selfcal_library['vislist'] if v in selfcal_library['spw_map'][s]), None)]
+        if v is not None and v in selfcal_library and 'per_spw_stats' in selfcal_library[v]
+        and selfcal_library['spw_map'][s][v] in selfcal_library[v]['per_spw_stats']
+    )
+    if total_effective_bandwidth == 0.0:
+        total_effective_bandwidth = 1.0
+
     solint_snr = {}
     solint_snr_per_spw = {}
     for solint in solints:
@@ -1094,7 +1105,7 @@ def get_SNR_self_individual(
                                 selfcal_library[selfcal_library['vislist'][i]]['per_spw_stats'][
                                     selfcal_library['spw_map'][spw][selfcal_library['vislist'][i]]
                                 ]['effective_bandwidth']
-                                / selfcal_library[selfcal_library['vislist'][i]]['total_effective_bandwidth']
+                                / total_effective_bandwidth
                             )
                             ** 0.5
                         )
@@ -1115,14 +1126,14 @@ def get_SNR_self_individual(
             )
             solint_snr[solint] = selfcal_library['per_scan_SNR']
             for spw in selfcal_library['spw_map']:
-                vis = selfcal_library['vislist'][0]
+                vis = next((v for v in selfcal_library['vislist'] if v in selfcal_library['spw_map'][spw]), selfcal_library['vislist'][0])
                 true_spw = selfcal_library['spw_map'][spw][vis]
                 solint_snr_per_spw[solint][str(spw)] = (
                     SNR
                     / ((n_ant - 3) ** 0.5 * (selfcal_library['Total_TOS'] / selfcal_library['Median_scan_time']) ** 0.5)
                     * (
                         selfcal_library[vis]['per_spw_stats'][true_spw]['effective_bandwidth']
-                        / selfcal_library[vis]['total_effective_bandwidth']
+                        / total_effective_bandwidth
                     )
                     ** 0.5
                 )
@@ -1137,7 +1148,7 @@ def get_SNR_self_individual(
             )
             solint_snr[solint] = selfcal_library['per_scan_SNR']
             for spw in selfcal_library['spw_map']:
-                vis = selfcal_library['vislist'][0]
+                vis = next((v for v in selfcal_library['vislist'] if v in selfcal_library['spw_map'][spw]), selfcal_library['vislist'][0])
                 true_spw = selfcal_library['spw_map'][spw][vis]
                 solint_snr_per_spw[solint][str(spw)] = (
                     SNR
@@ -1151,21 +1162,21 @@ def get_SNR_self_individual(
                     )
                     * (
                         selfcal_library[vis]['per_spw_stats'][true_spw]['effective_bandwidth']
-                        / selfcal_library[vis]['total_effective_bandwidth']
+                        / total_effective_bandwidth
                     )
                     ** 0.5
                 )
         elif solint == 'int':
             solint_snr[solint] = SNR / ((n_ant - 3) ** 0.5 * (selfcal_library['Total_TOS'] / integration_time) ** 0.5)
             for spw in selfcal_library['spw_map']:
-                vis = selfcal_library['vislist'][0]
+                vis = next((v for v in selfcal_library['vislist'] if v in selfcal_library['spw_map'][spw]), selfcal_library['vislist'][0])
                 true_spw = selfcal_library['spw_map'][spw][vis]
                 solint_snr_per_spw[solint][str(spw)] = (
                     SNR
                     / ((n_ant - 3) ** 0.5 * (selfcal_library['Total_TOS'] / integration_time) ** 0.5)
                     * (
                         selfcal_library[vis]['per_spw_stats'][true_spw]['effective_bandwidth']
-                        / selfcal_library[vis]['total_effective_bandwidth']
+                        / total_effective_bandwidth
                     )
                     ** 0.5
                 )
@@ -1173,14 +1184,14 @@ def get_SNR_self_individual(
             solint_float = float(solint.replace('s', '').replace('_ap', ''))
             solint_snr[solint] = SNR / ((n_ant - 3) ** 0.5 * (selfcal_library['Total_TOS'] / solint_float) ** 0.5)
             for spw in selfcal_library['spw_map']:
-                vis = selfcal_library['vislist'][0]
+                vis = next((v for v in selfcal_library['vislist'] if v in selfcal_library['spw_map'][spw]), selfcal_library['vislist'][0])
                 true_spw = selfcal_library['spw_map'][spw][vis]
                 solint_snr_per_spw[solint][str(spw)] = (
                     SNR
                     / ((n_ant - 3) ** 0.5 * (selfcal_library['Total_TOS'] / solint_float) ** 0.5)
                     * (
                         selfcal_library[vis]['per_spw_stats'][true_spw]['effective_bandwidth']
-                        / selfcal_library[vis]['total_effective_bandwidth']
+                        / total_effective_bandwidth
                     )
                     ** 0.5
                 )
@@ -1216,7 +1227,8 @@ def get_sensitivity(vislist, selfcal_library, field='', specmode='mfs', virtual_
         if virtual_spw == 'all':
             im.selectvis(vis=vis, field=field, spw=selfcal_library[vis]['spws'])
         else:
-            im.selectvis(vis=vis, field=field, spw=selfcal_library['spw_map'][virtual_spw][vis])
+            if vis in selfcal_library['spw_map'][virtual_spw]:
+                im.selectvis(vis=vis, field=field, spw=selfcal_library['spw_map'][virtual_spw][vis])
 
     casa_tools.imager.defineimage(mode=specmode, stokes='I', cellx=cellsize, celly=cellsize, nx=imsize, ny=imsize)
     casa_tools.imager.weight(type='briggs', robust=robust)
@@ -1480,13 +1492,26 @@ def get_nterms(fracbw, nt1snr=3.0):
 
 
 def get_mean_freq(vislist, spwsarray):
-    tb.open(vislist[0]+'/SPECTRAL_WINDOW')
-    freqarray = tb.getcol('REF_FREQUENCY')
-    tb.close()
-    meanfreq = np.mean(freqarray[spwsarray[vislist[0]]])
-    minfreq = np.min(freqarray[spwsarray[vislist[0]]])
-    maxfreq = np.max(freqarray[spwsarray[vislist[0]]])
-    fracbw = np.abs(maxfreq-minfreq)/meanfreq
+    """Aggregate frequency statistics across all MeasurementSets in vislist."""
+    all_freqs = []
+    for vis in vislist:
+        if vis in spwsarray:
+            spws = np.asarray(spwsarray[vis]).ravel().astype(int)
+            if len(spws) > 0:
+                with casa_tools.TableReader(os.path.join(vis, 'SPECTRAL_WINDOW')) as table:
+                    freqarray = table.getcol('REF_FREQUENCY')
+                valid_spws = [s for s in spws if 0 <= s < len(freqarray)]
+                if len(valid_spws) > 0:
+                    all_freqs.extend(freqarray[valid_spws].tolist())
+    if len(all_freqs) == 0:
+        with casa_tools.TableReader(os.path.join(vislist[0], 'SPECTRAL_WINDOW')) as table:
+            freqarray = table.getcol('REF_FREQUENCY')
+        all_freqs = freqarray.tolist()
+    all_freqs = np.array(all_freqs)
+    meanfreq = np.mean(all_freqs)
+    minfreq = np.min(all_freqs)
+    maxfreq = np.max(all_freqs)
+    fracbw = np.abs(maxfreq - minfreq) / meanfreq if meanfreq != 0.0 else 0.0
     return meanfreq, maxfreq, minfreq, fracbw
 
 
@@ -1871,24 +1896,30 @@ def importdata(vislist, all_targets, telescope):
 
     gaincalibrator_dict = {}
     for vis in vislist:
-        parent_vis_check = vis.replace('_targets.ms', '.ms').replace('_targets_cont.ms', '.ms')
+        parent_vis_check = re.sub(r'_targets.*\.ms$', '.ms', vis)
         parent_vis = None
-        if os.path.exists('../'+parent_vis_check):
-            parent_vis = '../'+parent_vis_check
-        elif os.path.exists('./'+parent_vis_check):
-            parent_vis = './'+parent_vis_check
+        if parent_vis_check != vis:
+            if os.path.exists(parent_vis_check):
+                parent_vis = parent_vis_check
+            elif os.path.exists('../' + os.path.basename(parent_vis_check)):
+                parent_vis = '../' + os.path.basename(parent_vis_check)
+            elif os.path.exists('./' + os.path.basename(parent_vis_check)):
+                parent_vis = './' + os.path.basename(parent_vis_check)
 
         viskey = vis
 
         gaincalibrator_dict[viskey] = {}
         if parent_vis is not None:
             gaincalibrator_dict[viskey] = get_calinfo_from_ms(parent_vis)
-            LOG.info('retrieved phase calibrator scan information from the parent MS of %s: %s', vis, parent_vis)
-        else:
+            if gaincalibrator_dict[viskey]:
+                LOG.info('retrieved phase calibrator scan information from the parent MS of %s: %s', vis, parent_vis)
+
+        if not gaincalibrator_dict[viskey]:
             gaincalibrator_dict_vis = get_calinfo_from_ms_history(vis)
             if gaincalibrator_dict_vis:
                 gaincalibrator_dict[viskey] = gaincalibrator_dict_vis
                 LOG.info('retrieved phase calibrator scan information from the history table of %s.', vis)
+
         if not gaincalibrator_dict[viskey]:
             LOG.warning('Unable to retrieve phase calibrator scan information from %s or its parent MS', vis)
         else:
@@ -2129,12 +2160,15 @@ def triage_calibrators(vis, target, potential_calibrators, max_distance=10.0, ma
 
     gaincalibrator_dict = {}
 
-    parent_vis_check = vis.replace('_targets.ms', '.ms').replace('_targets_cont.ms', '.ms')
+    parent_vis_check = re.sub(r'_targets.*\.ms$', '.ms', vis)
     parent_vis = None
-    if os.path.exists('../'+parent_vis_check):
-        parent_vis = '../'+parent_vis_check
-    elif os.path.exists('./'+parent_vis_check):
-        parent_vis = './'+parent_vis_check
+    if parent_vis_check != vis:
+        if os.path.exists(parent_vis_check):
+            parent_vis = parent_vis_check
+        elif os.path.exists('../' + os.path.basename(parent_vis_check)):
+            parent_vis = '../' + os.path.basename(parent_vis_check)
+        elif os.path.exists('./' + os.path.basename(parent_vis_check)):
+            parent_vis = './' + os.path.basename(parent_vis_check)
 
     if parent_vis is not None:
         msmd.open(parent_vis)
@@ -2155,6 +2189,18 @@ def triage_calibrators(vis, target, potential_calibrators, max_distance=10.0, ma
         msmd.close()
     else:
         gaincal_info_found = False
+
+    if not gaincal_info_found:
+        calinfo_hist = get_calinfo_from_ms_history(vis)
+        if calinfo_hist:
+            for field_name, fdict in calinfo_hist.items():
+                gaincalibrator_dict[field_name] = {
+                    "scans": np.array(fdict["scans"]),
+                    "phasecenter": fdict["phasecenter"],
+                    "intent": fdict["intent"],
+                    "times": np.array(fdict["times"]),
+                }
+            gaincal_info_found = len(gaincalibrator_dict) > 0
 
     all_targets = potential_calibrators + [target]
 
