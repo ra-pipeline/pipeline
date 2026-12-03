@@ -10,16 +10,19 @@ task attached to this class at runtime. The name and signature of each
 method will match those of the tasks in the CASA environment when this
 module was imported.
 """
+
 import functools
+import os
 import shutil
 import subprocess
 import sys
+import time
 from inspect import signature
 
 import casaplotms
 import casatasks
 
-from . import logging
+from . import casa_tools, logging
 from .jobrequest import JobRequest
 
 LOG = logging.get_logger(__name__)
@@ -207,7 +210,7 @@ def xvfb_plotms(self, *args, **kwargs):
     xvfb_run = shutil.which('xvfb-run')
     python = sys.executable
     cmd = [xvfb_run, '-a', python, '-c']
-    all_args = [f"{value!r}" for value in args] + [f"{name}={value!r}" for name, value in kwargs.items()]
+    all_args = [f'{value!r}' for value in args] + [f'{name}={value!r}' for name, value in kwargs.items()]
     py_cmds = ['from casaplotms import plotms', 'import numpy as np', 'plotms({})'.format(', '.join(all_args))]
     py_cmd = '; '.join(py_cmds)
     cmd.append(f'"{py_cmd}"')
@@ -217,8 +220,9 @@ def xvfb_plotms(self, *args, **kwargs):
         ret = subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode().strip()
         LOG.debug(f'subprocess-ret: {ret}')
     except (FileNotFoundError, subprocess.CalledProcessError) as ex:
-        ret = "error"
+        ret = 'error'
     return ret
+
 
 # copy the casa/plotms callable attribute to the wrapper function.
 xvfb_plotms.__name__ = 'plotms'
@@ -229,11 +233,80 @@ xvfb_plotms.__defaults__ = casaplotms.plotms.__call__.__defaults__
 xvfb_plotms.__kwdefaults__ = casaplotms.plotms.__call__.__kwdefaults__
 
 
+# When True, plotms exports are written by the pipeline as soon as drawing has
+# finished instead of by the plotms task, which waits a fixed 0.5 s before
+# every export and then polls in 1 s steps. Set to False to restore the plain
+# casaplotms.plotms behaviour.
+PLOTMS_EXPORT_WITHOUT_FIXED_WAIT = True
+
+# Interval in seconds between checks that plotms has finished drawing.
+_PLOTMS_DRAW_POLL_INTERVAL = 0.02
+
+_PLOTMS_SIGNATURE = signature(casaplotms.plotms.__call__)
+
+
+def plotms_export_when_drawn(*args, **kwargs):
+    """Run plotms and export the plot as soon as drawing has finished.
+
+    The plotms task always sleeps for 0.5 s before exporting a plot file and
+    then checks for drawing to finish in 1 s steps. This wrapper calls the task
+    without ``plotfile``, so that no export (and no wait) happens inside the
+    task, then polls ``isDrawing`` and saves the plot with the same plotmstool
+    call and arguments the task itself would use. The plotted content and the
+    exported file are unchanged.
+    """
+    import casatools
+    from casaplotms.private import plotmstool
+
+    bound = _PLOTMS_SIGNATURE.bind(*args, **kwargs)
+    bound.apply_defaults()
+    params = bound.arguments
+
+    plotfile = params['plotfile']
+    gui = params['showgui'] and not casatools.ctsys.getnogui()
+    if not plotfile or gui:
+        return casaplotms.plotms(**params)
+
+    # Checks the plotms task performs on plotfile before plotting.
+    if not params['vis'] and not params['caltable']:
+        raise RuntimeError('vis and caltable not set, cannot export empty plot')
+    if not os.path.dirname(plotfile):
+        plotfile = os.path.join(os.getcwd(), plotfile)
+    if os.path.exists(plotfile) and not params['overwrite']:
+        raise RuntimeError(f'plot file {plotfile} exists and overwrite is false, cannot write the file')
+
+    params['plotfile'] = ''
+    result = casaplotms.plotms(**params)
+
+    while plotmstool.isDrawing():
+        time.sleep(_PLOTMS_DRAW_POLL_INTERVAL)
+
+    casa_tools.casalog.post(f'Exporting the plot to {plotfile}', origin='plotms')
+    plotmstool.save(
+        plotfile,
+        params['expformat'],
+        params['verbose'],
+        params['highres'],
+        params['dpi'],
+        params['width'],
+        params['height'],
+    )
+    return result
+
+
+# copy the casa/plotms callable attributes so that JobRequest logs this
+# wrapper as plotms(...) with the original arguments.
+plotms_export_when_drawn.__name__ = 'plotms'
+plotms_export_when_drawn.__signature__ = _PLOTMS_SIGNATURE
+
+
 @register_task
 def plotms(*v, **k) -> JobRequest:
     xvfb_subprocess = False
     if xvfb_subprocess:
         return JobRequest(xvfb_plotms, *v, **k)
+    elif PLOTMS_EXPORT_WITHOUT_FIXED_WAIT:
+        return JobRequest(plotms_export_when_drawn, *v, **k)
     else:
         return JobRequest(casaplotms.plotms, *v, **k)
 
@@ -380,12 +453,14 @@ class CasaTasks:
             @functools.wraps(fn)
             def func(*args, **kwargs):
                 return fn(*args, **kwargs).execute()
+
             return func
         else:
             # Executions will be logged in both casacalls-.txt and casa-command.txt
             @functools.wraps(fn)
             def func(*args, **kwargs):
                 return self._executor.execute(fn(*args, **kwargs))
+
             return func
 
 
