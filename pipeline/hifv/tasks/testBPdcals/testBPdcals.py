@@ -661,6 +661,7 @@ class testBPdcals(basetask.StandardTaskTemplate):
             executor=self._executor,
             spw=spw,
             parang=self.parang,
+            gtypecaltable=addcaltable,
         )
 
     def _check_flagSolns(self, flaggedSolnResult: dict, RefAntOutput: list[str] = None) -> tuple[float, list[str]]:

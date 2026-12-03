@@ -932,12 +932,36 @@ def get_vla_baseband_spw_groups(ms: object, spw: str = '') -> list[list[int]]:
     return filtered_groups
 
 
-def get_vla_baseband_spwmap(ms: object, spw: str = '') -> list[int]:
-    """Build a CASA spwmap mapping each science SPW to its baseband's lowest SPW ID.
+def _get_unflagged_counts_by_spw(caltable: str | None) -> dict[int, int]:
+    """Count unflagged calibration solutions per SPW in a CASA caltable."""
+    if not caltable or not os.path.isfile(os.path.join(caltable, 'table.dat')):
+        return {}
+
+    counts: dict[int, int] = {}
+    with casa_tools.TableReader(caltable) as mytb:
+        spw_ids = mytb.getcol('SPECTRAL_WINDOW_ID')
+        flags = mytb.getcol('FLAG')
+
+    unflagged_per_row = numpy.sum(~flags, axis=(0, 1))
+    for spwid in numpy.unique(spw_ids):
+        counts[int(spwid)] = int(numpy.sum(unflagged_per_row[spw_ids == spwid]))
+    return counts
+
+
+def get_vla_baseband_spwmap(ms: object, spw: str = '', caltable: str | None = None) -> list[int]:
+    """Build a CASA spwmap mapping each science SPW to one reference SPW per baseband.
+
+    By default, each baseband maps to its lowest SPW ID (matching CASA ``combine='spw'``
+    output). When ``caltable`` is provided and exists on disk, each baseband maps to
+    the SPW with the highest number of unflagged solutions (breaking ties by lowest
+    SPW ID) so per-SPW initial phase tables can be applied across a baseband without
+    introducing inter-SPW phase offsets or losing timestamps to a flagged SPW.
 
     Args:
         ms: MeasurementSet domain object.
         spw: Optional comma-separated SPW selection string used for fallback grouping.
+        caltable: Optional existing caltable path used to pick the least-flagged SPW
+            per baseband.
 
     Returns:
         List of target SPW IDs indexed by MS SPW ID.
@@ -948,9 +972,13 @@ def get_vla_baseband_spwmap(ms: object, spw: str = '') -> list[int]:
 
     max_spw_id = max(spw_obj.id for spw_obj in all_spws)
     spwmap = list(range(max_spw_id + 1))
+    unflagged_counts = _get_unflagged_counts_by_spw(caltable)
 
     for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
-        ref_spw = bb_spws[0]
+        if unflagged_counts:
+            ref_spw = max(bb_spws, key=lambda sid: (unflagged_counts.get(sid, 0), -sid))
+        else:
+            ref_spw = bb_spws[0]
         for spwid in bb_spws:
             spwmap[spwid] = ref_spw
 
@@ -997,6 +1025,7 @@ def run_ktype_delaycal(
     spw: str = '',
     parang: bool = True,
     append: bool = False,
+    gtypecaltable: str | None = None,
 ) -> bool:
     """Run per-baseband K-type delay calibration with CASA gaincal.
 
@@ -1013,11 +1042,19 @@ def run_ktype_delaycal(
         spw: Comma-separated SPW selection string for the target band.
         parang: Whether to apply parallactic angle correction.
         append: Initial append flag for gaincal.
+        gtypecaltable: Optional initial G-type phase table in ``gaintables``; when
+            present, it is mapped to a single reference SPW per baseband so per-SPW
+            phase offsets do not cancel the inter-SPW delay slope.
 
     Returns:
         True upon completion.
     """
     baseband_spw_groups = get_vla_baseband_spw_groups(ms, spw=spw)
+    delaycal_spwmap: list[list[int]] = []
+    if gtypecaltable and gtypecaltable in gaintables:
+        g_spwmap = get_vla_baseband_spwmap(ms, spw=spw, caltable=gtypecaltable)
+        if g_spwmap:
+            delaycal_spwmap = [g_spwmap if gt == gtypecaltable else [] for gt in gaintables]
     delaycal_task_args = {
         'vis': vis,
         'caltable': caltable,
@@ -1042,7 +1079,7 @@ def run_ktype_delaycal(
         'gaintable': gaintables,
         'gainfield': [''],
         'interp': [''],
-        'spwmap': [],
+        'spwmap': delaycal_spwmap,
         'parang': parang,
     }
 

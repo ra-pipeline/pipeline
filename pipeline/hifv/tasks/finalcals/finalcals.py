@@ -536,6 +536,7 @@ class Finalcals(basetask.StandardTaskTemplate):
             spw=spw,
             parang=self.parang,
             append=append,
+            gtypecaltable=addcaltable,
         )
 
     def _do_gtype_bpdgains(

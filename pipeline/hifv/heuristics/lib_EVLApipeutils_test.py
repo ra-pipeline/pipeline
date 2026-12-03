@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+
 from pipeline.hifv.heuristics.bandpass import do_bandpass
 from pipeline.hifv.heuristics.lib_EVLApipeutils import (
     build_gaintable_spwmap,
@@ -340,3 +342,52 @@ def test_circfeedpolcal_do_spwmap_delegates_to_baseband_spwmap():
     context = _make_mock_context(mock_ms)
     task = Circfeedpolcal(CircfeedpolcalInputs(context=context, vis='test_small.ms'))
     assert task.do_spwmap() == [0, 1, 1, 3, 3]
+
+
+@patch('pipeline.hifv.heuristics.lib_EVLApipeutils.casa_tools.TableReader')
+def test_get_vla_baseband_spwmap_prefers_least_flagged_spw(mock_table_reader, tmp_path):
+    """Test get_vla_baseband_spwmap picks the SPW with the most unflagged solutions per baseband."""
+    caltable = tmp_path / 'ginit.tbl'
+    caltable.mkdir()
+    (caltable / 'table.dat').touch()
+
+    mock_tb = MagicMock()
+    mock_tb.getcol.side_effect = lambda col: (
+        np.array([0, 1, 2, 3])
+        if col == 'SPECTRAL_WINDOW_ID'
+        else np.array([
+            [[True, False, False, False]],
+            [[True, True, False, False]],
+        ])  # shape (2, 1, 4): spw 0 has 0 unflagged, spw 1 has 1, spw 2 has 2, spw 3 has 2
+    )
+    mock_table_reader.return_value.__enter__.return_value = mock_tb
+
+    mock_ms = _make_mock_ms([0, 1, 2, 3], [[0, 1], [2, 3]])
+    assert get_vla_baseband_spwmap(mock_ms, caltable=str(caltable)) == [1, 1, 2, 2]
+
+
+@patch('pipeline.hifv.heuristics.lib_EVLApipeutils.casa_tasks.gaincal')
+@patch('pipeline.hifv.heuristics.lib_EVLApipeutils.uvrange', return_value='')
+def test_testbpdcals_ktype_delaycal_maps_gtype_initial_gain(mock_uvrange, mock_gaincal, tmp_path):
+    """Test _do_ktype_delaycal maps addcaltable (G-type initial gain) per baseband."""
+    mock_ms = _make_mock_ms([0, 1, 2, 3], [[0, 1], [2, 3]])
+    context = _make_mock_context(mock_ms)
+    context.callibrary.active.get_caltable.return_value = ['prior.tbl']
+    task = testBPdcals(testBPdcalsInputs(context=context, vis='test_small.ms'))
+    task.parang = True
+    task.setjy_results = []
+
+    ginit = tmp_path / 'ginit.tbl'
+    ginit.mkdir()
+    caltable = str(tmp_path / 'testdelay.tbl')
+
+    def fake_execute(job):
+        (tmp_path / 'testdelay.tbl').mkdir(exist_ok=True)
+
+    task._executor = MagicMock(execute=MagicMock(side_effect=fake_execute))
+    task._do_ktype_delaycal(caltable=caltable, addcaltable=str(ginit), RefAntOutput=['ea01'], spw='0,1,2,3')
+
+    assert mock_gaincal.call_count == 2
+    for call in mock_gaincal.call_args_list:
+        assert call.kwargs['gaintable'] == ['prior.tbl', str(ginit)]
+        assert call.kwargs['spwmap'] == [[], [0, 0, 2, 2]]
