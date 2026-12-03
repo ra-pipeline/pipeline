@@ -250,3 +250,122 @@ def test_linear_score_calculation():
     assert linear_score(0.5, 0.0, 1.0, 0.0, 1.0) == 0.5
     assert linear_score(1.0, 0.0, 1.0, 0.0, 1.0) == 1.0
     assert qacalc.linear_score(0.5, 0.0, 1.0, 0.0, 1.0) == 0.5
+
+
+def _mock_vla_ms_two_basebands():
+    """Mock VLA MS with K band basebands A1C1 (spws 0, 1) and B1D1 (spws 2, 3)."""
+    ms = MagicMock()
+    ms.basename = 'test.ms'
+    ms.get_vla_baseband_spws.return_value = {
+        'K': {'A1C1': [{0: None}, {1: None}], 'B1D1': [{2: None}, {3: None}]},
+    }
+    ms.get_data_description.return_value.get_polarization_label.side_effect = {0: 'RR', 1: 'LL'}.__getitem__
+    return ms
+
+
+def _mock_delay_table(reader, delays, flags=None):
+    """Patch TableReader to serve a K table; delays is (npol, nrow) in ns, rows ordered by spw 0..3 per antenna."""
+    delays = np.asarray(delays, dtype=float)
+    flags = np.zeros(delays.shape, dtype=bool) if flags is None else np.asarray(flags)
+    nrow = delays.shape[1]
+    columns = {
+        'FPARAM': delays[:, np.newaxis, :],
+        'FLAG': flags[:, np.newaxis, :],
+        'SPECTRAL_WINDOW_ID': np.tile(np.arange(4), nrow // 4),
+    }
+    reader.return_value.__enter__.return_value.getcol.side_effect = lambda name: columns[name]
+
+
+@pytest.mark.parametrize(
+    'r_delays_a1c1, l_delays_a1c1, expected_scores, bad_pol, expected_metric',
+    [
+        # all basebands well below the limit
+        ([5.0, -5.0], [3.0, 3.0], [1.0, 1.0], None, 5.0),
+        # exactly at the limit is still acceptable
+        ([100.0, -100.0], [3.0, 3.0], [1.0, 1.0], None, 100.0),
+        # RR polarization in A1C1 above the limit (sign of the delay is ignored)
+        ([150.0, -150.0], [3.0, 3.0], [0.33, 1.0], 'RR', 150.0),
+        # both polarizations in A1C1 above the limit
+        ([150.0, 150.0], [-120.0, 130.0], [0.33, 1.0], 'RR, LL', 150.0),
+    ],
+)
+def test_score_finalcals_median_delay(r_delays_a1c1, l_delays_a1c1, expected_scores, bad_pol, expected_metric):
+    """PIPE-2585: median delay > 100 ns for a whole polarization gives a low score for that baseband only."""
+    from pipeline.qa import hifv_scores
+
+    # 4 antennas x 4 spws; spws 0-1 (A1C1) use the given values per antenna pair, spws 2-3 (B1D1) are 2 ns.
+    r_row, l_row = [], []
+    for ant in range(4):
+        r_row += [r_delays_a1c1[ant % 2]] * 2 + [2.0, 2.0]
+        l_row += [l_delays_a1c1[ant % 2]] * 2 + [2.0, 2.0]
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_delay_table(reader, [r_row, l_row])
+        scores = qacalc.score_finalcals_median_delay(_mock_vla_ms_two_basebands(), 'finaldelay.tbl')
+
+    assert [s.score for s in scores] == expected_scores
+    assert [s.applies_to.spw for s in scores] == [{0, 1}, {2, 3}]
+    assert 'K band baseband A1C1' in scores[0].longmsg
+    # The exported metric is the largest polarization median delay in ns, not the QA score.
+    assert scores[0].origin.metric_units == 'ns'
+    assert scores[0].origin.metric_score == expected_metric
+    assert scores[1].origin.metric_score == 2.0
+    if bad_pol:
+        assert scores[0].longmsg.startswith(f'Median delay > 100 ns for polarization {bad_pol} ')
+    else:
+        assert scores[0].longmsg.startswith('Median delay <= 100 ns')
+
+
+def test_score_finalcals_median_delay_ignores_flagged_solutions():
+    """Flagged solutions are excluded; a fully flagged baseband gets a low score."""
+    from pipeline.qa import hifv_scores
+
+    # RR: A1C1 has two 500 ns solutions that are flagged and two 10 ns ones that are not. B1D1 is fully flagged.
+    delays = [[500.0, 500.0, 1.0, 1.0, 10.0, 10.0, 1.0, 1.0],
+              [10.0, 10.0, 1.0, 1.0, 10.0, 10.0, 1.0, 1.0]]
+    flags = [[True, True, True, True, False, False, True, True],
+             [False, False, True, True, False, False, True, True]]
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_delay_table(reader, delays, flags)
+        scores = qacalc.score_finalcals_median_delay(_mock_vla_ms_two_basebands(), 'finaldelay.tbl')
+
+    assert [s.score for s in scores] == [1.0, 0.33]
+    assert 'RR: 10.00 ns, LL: 10.00 ns' in scores[0].longmsg
+    assert scores[1].longmsg == 'All delay solutions are flagged in K band baseband B1D1'
+    assert scores[1].applies_to.spw == {2, 3}
+    assert scores[1].origin.metric_score == 'N/A'
+
+
+def test_score_finalcals_median_delay_one_polarization_flagged():
+    """A whole polarization flagged in a baseband gives a low score even if the other one is fine."""
+    from pipeline.qa import hifv_scores
+
+    delays = [[2.0] * 8, [2.0] * 8]
+    flags = [[False] * 8, [True, True, False, False] * 2]  # LL fully flagged in A1C1 (spws 0, 1)
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_delay_table(reader, delays, flags)
+        scores = qacalc.score_finalcals_median_delay(_mock_vla_ms_two_basebands(), 'finaldelay.tbl')
+
+    assert [s.score for s in scores] == [0.33, 1.0]
+    assert scores[0].longmsg == (
+        'all delay solutions flagged for polarization LL in K band baseband A1C1 (RR: 2.00 ns, LL: all flagged)'
+    )
+    assert scores[0].shortmsg == 'Delays flagged in K band baseband A1C1'
+    assert scores[0].origin.metric_score == 2.0
+
+
+def test_score_finalcals_median_delay_without_data_description():
+    """If the spw has no data description, polarization numbers are used as labels instead of failing."""
+    from pipeline.qa import hifv_scores
+
+    ms = _mock_vla_ms_two_basebands()
+    ms.get_data_description.return_value = None
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_delay_table(reader, [[150.0, 150.0, 2.0, 2.0] * 2, [2.0] * 8])  # RR in A1C1 (spws 0, 1) at 150 ns
+        scores = qacalc.score_finalcals_median_delay(ms, 'finaldelay.tbl')
+
+    assert [s.score for s in scores] == [0.33, 1.0]
+    assert scores[0].longmsg.startswith('Median delay > 100 ns for polarization 0 ')
+    assert '(0: 150.00 ns, 1: 2.00 ns)' in scores[0].longmsg

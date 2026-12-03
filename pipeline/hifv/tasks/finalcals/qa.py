@@ -30,13 +30,26 @@ class FinalcalsQAHandler(pqa.QAPlugin):
             self._checkKandBsolution(result.flaggedSolnApplycalbandpass, m)
 
             score1 = qacalc.score_total_data_flagged_vla_bandpass(
-                result.bpdgain_touse, result.flaggedSolnApplycalbandpass['antmedian']['fraction'])
+                result.bpdgain_touse, result.flaggedSolnApplycalbandpass['antmedian']['fraction']
+            )
             score2 = qacalc.score_total_data_vla_delay(result.ktypecaltable, result.inputs['vis'])
             scores = [score1, score2]
+
+            # PIPE-2585: median delay > 100 ns for a whole polarization, per baseband.
+            try:
+                scores.extend(qacalc.score_finalcals_median_delay(m, result.ktypecaltable))
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals median delay QA score for %s: %s', m.basename, ex)
+                LOG.debug('Traceback for finalcals median delay QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
-            scores = [pqa.QAScore(0.0, longmsg='No flagging stats about the bandpass table or info in delay table.',
-                                  shortmsg='Bandpass or delay table problem.')]
+            scores = [
+                pqa.QAScore(
+                    0.0,
+                    longmsg='No flagging stats about the bandpass table or info in delay table.',
+                    shortmsg='Bandpass or delay table problem.',
+                )
+            ]
 
         # PIPE-2512: add QA score for spw solint
         for bandname, spw_solint in result.spw_solint.items():
@@ -63,8 +76,11 @@ class FinalcalsQAHandler(pqa.QAPlugin):
                 spwcollect = [int(spw) for spw in spwcollect]
                 spwcollect.sort()
                 spwcollect = [str(spw) for spw in spwcollect]
-                LOG.warning('Antenna {!s}, spws: {!s} have a flagging fraction of 1.0.'
-                            ''.format(antenna_names[antenna], ','.join(spwcollect)))
+                LOG.warning(
+                    'Antenna {!s}, spws: {!s} have a flagging fraction of 1.0.'.format(
+                        antenna_names[antenna], ','.join(spwcollect)
+                    )
+                )
 
         return
 
@@ -73,6 +89,7 @@ class FinalcalsListQAHandler(pqa.QAPlugin):
     """
     QA handler for a list containing FinalcalsResults.
     """
+
     result_cls = collections.abc.Iterable
     child_cls = FinalcalsResults
 

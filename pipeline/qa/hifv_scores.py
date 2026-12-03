@@ -30,6 +30,7 @@ __all__ = [
     'calc_vla_science_frac_total_flagged',
     'countbaddelays',
     'score_contdat_applied',
+    'score_finalcals_median_delay',
     'score_flagged_ant_spw',
     'score_flagged_vla_baddef',
     'score_fluxboot',
@@ -863,3 +864,85 @@ def score_contdat_applied(vis: str) -> pqa.QAScore:
     applies_to = pqa.TargetDataSelection(vis={vis})
 
     return pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to)
+
+
+@log_qa
+def score_finalcals_median_delay(ms, caltable: str, limit_ns: float = 100.0) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on the median delay of each polarization, per baseband.
+
+    PIPE-2585: if the median absolute delay of a whole polarization in a baseband exceeds
+    ``limit_ns``, or all delay solutions of a polarization in the baseband are flagged, the
+    baseband is scored SCORE_THRESHOLD_ERROR (< 0.5). One score is returned per baseband
+    with solutions in the table. The exported metric is the largest polarization median delay (ns).
+
+    Assumes dual-polarization data (as the rest of hifv does); single-polarization data is not supported.
+    """
+    with casa_tools.TableReader(caltable) as tb:
+        delays = np.abs(tb.getcol('FPARAM')[:, 0, :])  # (npol, nrow), in ns
+        flags = tb.getcol('FLAG')[:, 0, :]
+        spws = tb.getcol('SPECTRAL_WINDOW_ID')
+
+    baseband_spws = ms.get_vla_baseband_spws(science_windows_only=True, return_select_list=False, warning=False)
+    applies_to_vis = {ms.basename}
+    scores = []
+
+    for band, basebands in baseband_spws.items():
+        for baseband, spw_infos in basebands.items():
+            bb_spws = sorted(spw_id for spw_info in spw_infos for spw_id in spw_info)
+            rows = np.isin(spws, bb_spws)
+            if not np.any(rows):
+                continue
+
+            dd = ms.get_data_description(spw=bb_spws[0])
+            median_delays = {}  # pol label -> median |delay| in ns, or None if all solutions are flagged
+            for ipol in range(delays.shape[0]):
+                # Use index-based labelling 0 -> RR/XX, 1 -> LL/YY.
+                try:
+                    label = dd.get_polarization_label(ipol)
+                except Exception:
+                    # e.g. no data description for this spw: fall back to the polarization index
+                    label = str(ipol)
+                unflagged = delays[ipol, rows][~flags[ipol, rows]]
+                median_delays[label] = float(np.median(unflagged)) if unflagged.size else None
+
+            measured = {pol: value for pol, value in median_delays.items() if value is not None}
+            flagged_pols = [pol for pol, value in median_delays.items() if value is None]
+            bad_pols = [pol for pol, value in measured.items() if value > limit_ns]
+            summary = ', '.join(
+                f'{pol}: {value:.2f} ns' if value is not None else f'{pol}: all flagged'
+                for pol, value in median_delays.items()
+            )
+            where = f'{band} band baseband {baseband}'
+
+            if not measured:
+                score = rendererutils.SCORE_THRESHOLD_ERROR
+                longmsg = f'All delay solutions are flagged in {where}'
+                shortmsg = longmsg
+            elif bad_pols or flagged_pols:
+                score = rendererutils.SCORE_THRESHOLD_ERROR
+                reasons = []
+                if bad_pols:
+                    reasons.append(f'Median delay > {limit_ns:g} ns for polarization {", ".join(bad_pols)}')
+                if flagged_pols:
+                    reasons.append(f'all delay solutions flagged for polarization {", ".join(flagged_pols)}')
+                longmsg = f'{"; ".join(reasons)} in {where} ({summary})'
+                shortmsg = f'Median delay > {limit_ns:g} ns in {where}' if bad_pols else f'Delays flagged in {where}'
+            else:
+                score = 1.0
+                longmsg = f'Median delay <= {limit_ns:g} ns in {where} ({summary})'
+                shortmsg = f'Median delay <= {limit_ns:g} ns in {where}'
+
+            # Export the worst (largest) polarization median delay, not the QA score.
+            origin = pqa.QAOrigin(
+                metric_name='score_finalcals_median_delay',
+                metric_score=max(measured.values()) if measured else 'N/A',
+                metric_units='ns',
+            )
+            applies_to = pqa.TargetDataSelection(vis=applies_to_vis, spw=set(bb_spws))
+            scores.append(
+                pqa.QAScore(
+                    score, longmsg=longmsg, shortmsg=shortmsg, vis=ms.basename, origin=origin, applies_to=applies_to
+                )
+            )
+
+    return scores
