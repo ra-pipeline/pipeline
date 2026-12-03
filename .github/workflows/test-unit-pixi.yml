@@ -30,22 +30,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  test_ubuntu:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
         pixi_env:
           - casa674-py312
           - casa676-py312
           - casa676-py313
           - casa677-py312
           - casa677-py313
-    name: "Unit Testing (${{ matrix.os }}, ${{ matrix.pixi_env }})"
+    name: "Unit Testing (ubuntu-24.04, ${{ matrix.pixi_env }})"
 
     uses: ./.github/workflows/env-setup-run-template-pixi.yml
     with:
-      os: ${{ matrix.os }}
+      os: ubuntu-24.04
       pixi_env: ${{ matrix.pixi_env }}
       # PRs use the target branch; tags and manual validation use the committed lockfile.
       update_casa: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && !startsWith(github.base_ref || github.ref_name, 'release/') }}
@@ -55,26 +54,45 @@ jobs:
       #   - ubuntu-24.04 OS
       #   - casa674-py312 environment
       #
-      # Other matrix combinations (macOS and newer CASA versions) run tests
-      # for compatibility coverage, but do not upload artifacts to avoid race
-      # conditions and conflicting uploads. Downstream upload_codecov is wired
-      # to download this specific artifact name: "pytest-results-ubuntu-latest".
+      # Other matrix combinations run tests for compatibility coverage, but do not
+      # upload artifacts to avoid race conditions and conflicting uploads.
+      # Downstream upload_codecov is wired to download "pytest-results-ubuntu-latest".
       #
       # Standard GitHub Runner specs:
       #   ubuntu-24.04: 4 vCPUs / 16 GB RAM (public), 2 vCPUs / 8 GB RAM (private)
-      #   macos-15: 3 vCPUs / 7 GB RAM (M1 Apple Silicon)
       # (pytest uses '-n logical' in pixi task to auto-scale across runner cores).
-      artifact_name: ${{ (matrix.os == 'ubuntu-24.04' && matrix.pixi_env == 'casa674-py312') && 'pytest-results-ubuntu-latest' || '' }}
+      artifact_name: ${{ matrix.pixi_env == 'casa674-py312' && 'pytest-results-ubuntu-latest' || '' }}
       artifact_path: |
         coverage.xml
         htmlcov/
         junit.xml
 
+  test_macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        pixi_env:
+          - casa674-py312
+          - casa676-py312
+          - casa676-py313
+          - casa677-py312
+          - casa677-py313
+    name: "Unit Testing (macos-15, ${{ matrix.pixi_env }})"
+
+    uses: ./.github/workflows/env-setup-run-template-pixi.yml
+    with:
+      os: macos-15
+      pixi_env: ${{ matrix.pixi_env }}
+      # PRs use the target branch; tags and manual validation use the committed lockfile.
+      update_casa: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && !startsWith(github.base_ref || github.ref_name, 'release/') }}
+      test_data: unit
+      task: test-unit
+
   upload_codecov:
     name: Upload Coverage to CodeCov
-    needs: test
+    needs: test_ubuntu
     runs-on: ubuntu-24.04
-    if: needs.test.result == 'success'
+    if: ${{ !cancelled() }}
     steps:
       - name: Checkout Full History for Codecov
         uses: actions/checkout@v7
@@ -82,11 +100,14 @@ jobs:
           fetch-depth: 0
 
       - name: Download Artifacts
+        id: download
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: pytest-results-ubuntu-latest
 
       - name: Upload coverage to CodeCov
+        if: steps.download.outcome == 'success' && hashFiles('coverage.xml') != ''
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -98,7 +119,7 @@ jobs:
           disable_telem: true
 
       - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && hashFiles('junit.xml') != '' }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
