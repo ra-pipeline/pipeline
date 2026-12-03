@@ -793,3 +793,42 @@ def test_score_finalcals_phase_jumps(min_antennas, expected_scores):
         assert scores[0].longmsg == (
             'Phase jumps > 50 deg between consecutive phase calibrator visits in spw 0 on 1 antenna(s): ea01 (60.0 deg)'
         )
+
+
+@pytest.mark.parametrize('min_antennas, expected_scores', [(1, [0.33, 1.0, 1.0, 1.0]), (2, [1.0, 1.0, 1.0, 1.0])])
+def test_score_finalcals_gain_amplitude_range(min_antennas, expected_scores):
+    """PIPE-2585: gains outside 0.5-1.5 on >= 2/3 of a baseband's spws give a low baseband/pol score."""
+    from pipeline.qa import hifv_scores
+
+    # Two antennas, spws 0, 1 (A1C1) and 2, 3 (B1D1), two solutions per spw. Gains are 1.0 except:
+    # ea01 RR is 0.4 in both A1C1 spws (bad); ea02 LL is 2.0 in one of the two B1D1 spws (1/2 < 2/3, and
+    # the whole-polarization median is 1.5, not above 1.5), so B1D1 LL stays fine.
+    def gain(ant, spw, pol):
+        if ant == 0 and spw in (0, 1) and pol == 0:
+            return 0.4
+        if ant == 1 and spw == 2 and pol == 1:
+            return 2.0
+        return 1.0
+
+    rows = [(ant, spw, t) for ant in (0, 1) for spw in range(4) for t in (0, 1)]
+    columns = {
+        'ANTENNA1': np.array([ant for ant, _, _ in rows]),
+        'SPECTRAL_WINDOW_ID': np.array([spw for _, spw, _ in rows]),
+        'CPARAM': np.array([[gain(ant, spw, pol) for ant, spw, _ in rows] for pol in (0, 1)],
+                           dtype=complex)[:, np.newaxis, :],
+        'FLAG': np.zeros((2, 1, len(rows)), dtype=bool),
+    }
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_gain_tables(reader, {'finalampgaincal.tbl': columns})
+        scores = qacalc.score_finalcals_gain_amplitude_range(
+            _mock_vla_ms_bp(nant=2), 'finalampgaincal.tbl', min_antennas=min_antennas
+        )
+
+    # one score per baseband per polarization: A1C1 RR, A1C1 LL, B1D1 RR, B1D1 LL
+    assert [s.score for s in scores] == expected_scores
+    assert [s.origin.metric_score for s in scores] == [1, 0, 0, 0]
+    if expected_scores[0] < 1.0:
+        assert scores[0].longmsg == (
+            'Gain amplitudes outside 0.5-1.5 for polarization RR in K band baseband A1C1 on 1 antenna(s): '
+            'ea01 (median 0.40, 2 of 2 spws out of range)'
+        )

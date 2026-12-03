@@ -32,6 +32,7 @@ __all__ = [
     'score_contdat_applied',
     'score_finalcals_bp_phase_rms_outliers',
     'score_finalcals_bpcal_unflagged_time',
+    'score_finalcals_gain_amplitude_range',
     'score_finalcals_median_delay',
     'score_finalcals_phase_decoherence',
     'score_finalcals_phase_jumps',
@@ -1321,5 +1322,96 @@ def score_finalcals_phase_jumps(
         )
         applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw={spw})
         scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
+
+    return scores
+
+
+@log_qa
+def score_finalcals_gain_amplitude_range(
+    ms,
+    caltable: str,
+    low: float = 0.5,
+    high: float = 1.5,
+    spw_fraction: float = 2.0 / 3.0,
+    min_antennas: int = 1,
+) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on gain amplitudes outside [low, high], per baseband and polarization.
+
+    PIPE-2585: in the final amplitude gain table, each antenna's gain per spw and polarization is the
+    median amplitude over time. An antenna is bad for a baseband and polarization if the median over all
+    its solutions in the baseband (the whole polarization) is outside [``low``, ``high``], or if at least
+    ``spw_fraction`` of its spws in the baseband are. If at least ``min_antennas`` antennas are bad, the
+    baseband/polarization is scored SCORE_THRESHOLD_ERROR (< 0.5). One score is returned per baseband
+    and polarization with solutions in the table. The exported metric is the number of bad antennas.
+    """
+    with casa_tools.TableReader(caltable) as tb:
+        amplitudes = np.abs(tb.getcol('CPARAM')[:, 0, :])  # (npol, nrow)
+        flags = tb.getcol('FLAG')[:, 0, :]
+        antennas = tb.getcol('ANTENNA1')
+        spws = tb.getcol('SPECTRAL_WINDOW_ID')
+
+    # (antenna, spw, pol) -> unflagged amplitudes over time
+    gains = collections.defaultdict(list)
+    for row in range(len(spws)):
+        for pol in range(amplitudes.shape[0]):
+            if not flags[pol, row]:
+                gains[(int(antennas[row]), int(spws[row]), pol)].append(amplitudes[pol, row])
+
+    baseband_spws = ms.get_vla_baseband_spws(science_windows_only=True, return_select_list=False, warning=False)
+    antenna_names = {ant.id: ant.name for ant in ms.antennas}
+    scores = []
+
+    for band, basebands in baseband_spws.items():
+        for baseband, spw_infos in basebands.items():
+            bb_spws = sorted(spw_id for spw_info in spw_infos for spw_id in spw_info)
+            where = f'{band} band baseband {baseband}'
+            dd = ms.get_data_description(spw=bb_spws[0])
+
+            for pol in range(amplitudes.shape[0]):
+                try:
+                    pol_label = dd.get_polarization_label(pol)
+                except Exception:
+                    pol_label = str(pol)
+
+                bad = {}  # antenna -> (whole-polarization median, out-of-range spws, spws with data)
+                evaluated = False
+                for ant in sorted(antenna_names):
+                    per_spw = {spw: gains[(ant, spw, pol)] for spw in bb_spws if gains.get((ant, spw, pol))}
+                    if not per_spw:
+                        continue
+                    evaluated = True
+                    whole = float(np.median(np.concatenate([np.asarray(v) for v in per_spw.values()])))
+                    n_out = sum(not low <= np.median(v) <= high for v in per_spw.values())
+                    if not low <= whole <= high or n_out >= spw_fraction * len(per_spw):
+                        bad[ant] = (whole, n_out, len(per_spw))
+                if not evaluated:
+                    continue
+
+                if bad and len(bad) >= min_antennas:
+                    score = rendererutils.SCORE_THRESHOLD_ERROR
+                    names = ', '.join(
+                        f'{antenna_names[ant]} (median {whole:.2f}, {n_out} of {n_spw} spws out of range)'
+                        for ant, (whole, n_out, n_spw) in bad.items()
+                    )
+                    longmsg = (
+                        f'Gain amplitudes outside {low:g}-{high:g} for polarization {pol_label} in {where} '
+                        f'on {len(bad)} antenna(s): {names}'
+                    )
+                    shortmsg = f'Gain amplitudes outside {low:g}-{high:g} in {where}'
+                else:
+                    score = 1.0
+                    longmsg = (
+                        f'No gain amplitudes outside {low:g}-{high:g} for polarization {pol_label} in {where} '
+                        f'on {min_antennas} or more antenna(s)'
+                    )
+                    shortmsg = f'Gain amplitudes within {low:g}-{high:g} in {where}'
+
+                origin = pqa.QAOrigin(
+                    metric_name='score_finalcals_gain_amplitude_range', metric_score=len(bad), metric_units='antennas'
+                )
+                applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=set(bb_spws))
+                scores.append(
+                    pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to)
+                )
 
     return scores

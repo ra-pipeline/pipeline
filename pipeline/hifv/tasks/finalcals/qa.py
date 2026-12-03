@@ -79,6 +79,14 @@ class FinalcalsQAHandler(pqa.QAPlugin):
             except Exception as ex:
                 LOG.warning('Unable to compute the finalcals phase jump QA score for %s: %s', m.basename, ex)
                 LOG.debug('Traceback for finalcals phase jump QA score', exc_info=True)
+
+            # PIPE-2585: gains > 1.5 or < 0.5 for a whole polarization and/or >= 2/3 of spws in a baseband,
+            # per baseband and polarization.
+            try:
+                scores.extend(qacalc.score_finalcals_gain_amplitude_range(m, result.finalampgaincaltable))
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals gain amplitude QA score for %s: %s', m.basename, ex)
+                LOG.debug('Traceback for finalcals gain amplitude QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
             scores = [
