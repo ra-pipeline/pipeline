@@ -539,7 +539,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 bwmode='repBW',
                                 beam=beams[(hm_robust, str(hm_uvtaper), 'repBW')],
                                 cell=['0.0 arcsec', '0.0 arcsec'],
-                                robust=robust,
+                                robust=hm_robust,
                                 uvtaper=hm_uvtaper,
                                 theoretical_sensitivity=None,
                                 observed_sensitivity=None))
@@ -603,7 +603,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 bwmode='repBW',
                                 beam=beams[(hm_robust, str(hm_uvtaper), 'aggBW')],
                                 cell=['0.0 arcsec', '0.0 arcsec'],
-                                robust=robust,
+                                robust=hm_robust,
                                 uvtaper=hm_uvtaper,
                                 theoretical_sensitivity=None,
                                 observed_sensitivity=None))
