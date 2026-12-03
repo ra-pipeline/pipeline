@@ -77,17 +77,17 @@ def test_inputs_descriptor_default_is_false():
     assert getattr(renorm.RenormInputs, PARAM).default is False
 
 
-def test_inputs_init_signature_includes_param():
-    """Tests that RenormInputs accepts the parameter."""
+def test_inputs_init_signature_ends_with_param():
+    """Tests that RenormInputs accepts the parameter as its last argument."""
     params = inspect.signature(renorm.RenormInputs.__init__).parameters
-    assert PARAM in params
+    assert list(params)[-1] == PARAM
     assert params[PARAM].default is None
 
 
-def test_cli_signature_includes_param():
-    """Tests that the hifa_renorm CLI accepts the parameter."""
+def test_cli_signature_ends_with_param():
+    """Tests that the hifa_renorm CLI accepts the parameter as its last argument."""
     params = inspect.signature(hifa_renorm).parameters
-    assert PARAM in params
+    assert list(params)[-1] == PARAM
     assert params[PARAM].default is None
 
 
@@ -135,6 +135,29 @@ def test_alma_renorm_fills_only_a_created_table(create, fill, expected_fill, mon
     kwargs = fake_rn.renormalize.call_args.kwargs
     assert kwargs['createCalTable'] is create
     assert kwargs['fillTable'] is expected_fill
+
+
+def test_alma_renorm_writes_a_sparse_table_by_default(monkeypatch, tmp_path):
+    """Tests that alma_renorm, called without fill_cal_table, asks for a sparse table."""
+    params = inspect.signature(almarenorm.alma_renorm).parameters
+    assert list(params)[-1] == 'fill_cal_table'
+    assert params['fill_cal_table'].default is False
+
+    fake_rn = MagicMock(tdm_only=False, rntable=str(tmp_path / 'absent.tbl'))
+    monkeypatch.setattr(almarenorm, 'ACreNorm', Mock(return_value=fake_rn))
+
+    almarenorm.alma_renorm(
+        vis=VIS,
+        spw=[16],
+        create_cal_table=True,
+        threshold=None,
+        excludechan={},
+        atm_auto_exclude=False,
+        bwthreshspw={},
+        caltable=CALTABLE,
+    )
+
+    assert fake_rn.renormalize.call_args.kwargs['fillTable'] is False
 
 
 def test_get_calapps_registers_only_fields_and_spws_present_in_a_sparse_table(monkeypatch):
