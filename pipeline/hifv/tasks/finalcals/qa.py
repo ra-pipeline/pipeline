@@ -122,7 +122,8 @@ class FinalcalsQAHandler(pqa.QAPlugin):
                 spwcollect = [int(spw) for spw in spwcollect]
                 spwcollect.sort()
                 spwcollect = [str(spw) for spw in spwcollect]
-                LOG.warning(
+                # PIPE-2585: per-spw flagging messages are logged at INFO so they no longer appear as weblog warnings.
+                LOG.info(
                     'Antenna {!s}, spws: {!s} have a flagging fraction of 1.0.'.format(
                         antenna_names[antenna], ','.join(spwcollect)
                     )
