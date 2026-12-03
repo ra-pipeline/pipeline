@@ -396,10 +396,10 @@ class SliceDisplay:
             for lineregion in spectrumlineregions:
                 qlr0 = casa_tools.quanta.quantity(lineregion[0])
                 qlr0 = casa_tools.quanta.convert(qlr0, 'Hz')
-                qlr0 = casa_tools.quanta.getvalue(qlr0)
+                qlr0 = casa_tools.quanta.getvalue(qlr0).item()
                 qlr1 = casa_tools.quanta.quantity(lineregion[1])
                 qlr1 = casa_tools.quanta.convert(qlr1, 'Hz')
-                qlr1 = casa_tools.quanta.getvalue(qlr1)
+                qlr1 = casa_tools.quanta.getvalue(qlr1).item()
                 line_ranges.append((qlr0, qlr1-qlr0))
             plt.broken_barh(line_ranges, (ymin, (ymax-ymin)/20.0),
                             facecolors='blue', edgecolors='blue')

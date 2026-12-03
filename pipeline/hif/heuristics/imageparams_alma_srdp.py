@@ -47,11 +47,11 @@ class ImageParamsHeuristicsALMASrdp(ImageParamsHeuristicsALMA):
         # See PIPE-704.
         cqa = casa_tools.quanta
 
-        bmajor = 1.0 / cqa.getvalue(cqa.convert(beam_natural['major'], 'arcsec'))
-        bminor = 1.0 / cqa.getvalue(cqa.convert(beam_natural['minor'], 'arcsec'))
+        bmajor = 1.0 / cqa.getvalue(cqa.convert(beam_natural['major'], 'arcsec')).item()
+        bminor = 1.0 / cqa.getvalue(cqa.convert(beam_natural['minor'], 'arcsec')).item()
 
-        des_bmajor = 1.0 / cqa.getvalue(cqa.convert(beam_user['major'], 'arcsec'))
-        des_bminor = 1.0 / cqa.getvalue(cqa.convert(beam_user['minor'], 'arcsec'))
+        des_bmajor = 1.0 / cqa.getvalue(cqa.convert(beam_user['major'], 'arcsec')).item()
+        des_bminor = 1.0 / cqa.getvalue(cqa.convert(beam_user['minor'], 'arcsec')).item()
 
         if (des_bmajor > bmajor) or (des_bminor > bminor):
             LOG.warning('uvtaper cannot be calculated for beam_user (%.2farcsec) larger than beam_natural (%.2farcsec)' % (
