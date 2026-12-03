@@ -177,7 +177,6 @@ requires-pixi = ">=0.82.1"
 conda-ecosystem-user-package-isolation = "*"
 ca-certificates = ">=2026.10.19"
 ipython = "*"
-pip = ">=23.0"
 # Note: openmpi="*" is sufficient for non-gpu builds
 openmpi-mpicxx = ">=5.0"
 mpi4py = ">=3.1.5"
