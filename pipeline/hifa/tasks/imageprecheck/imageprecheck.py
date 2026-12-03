@@ -337,7 +337,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         robust=robust,
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=cqa.quantity(sensitivity, 'Jy/beam'),
-                        observed_sensitiviy=None))
+                        observed_sensitivity=None))
                 except:
                     sensitivities.append(Sensitivity(
                         array=array,
@@ -518,7 +518,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 robust=hm_robust,
                                 uvtaper=hm_uvtaper,
                                 theoretical_sensitivity=cqa.quantity(sensitivity, 'Jy/beam'),
-                                observed_sensitiviy=None))
+                                observed_sensitivity=None))
                         except Exception as e:
                             sensitivities.append(Sensitivity(
                                 array=array,
