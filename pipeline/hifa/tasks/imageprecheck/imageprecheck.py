@@ -338,7 +338,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=cqa.quantity(sensitivity, 'Jy/beam'),
                         observed_sensitivity=None))
-                except:
+                except Exception as e:
+                    LOG.warning('Failed to calculate the repBW sensitivity for Field %s SPW %s robust %.1f.\n%s',
+                                repr_field, repr_spw, robust, e)
                     sensitivities.append(Sensitivity(
                         array=array,
                         intent='TARGET',
@@ -401,6 +403,8 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         theoretical_sensitivity=_sensitivity,
                         observed_sensitivity=None))
             except Exception as e:
+                LOG.warning('Failed to calculate the aggBW sensitivity for Field %s SPW %s robust %.1f.\n%s',
+                            repr_field, cont_spw, robust, e)
                 for _ in cont_sens_bw_modes:
                     sensitivities.append(Sensitivity(
                         array=array,
@@ -484,8 +488,11 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                     hm_uvtaper = image_heuristics.uvtaper(beam_natural=beams[(2.0, str(default_uvtaper), reprBW_mode_string[0])],
                                                           beam_user=user_desired_beam,
                                                           tapering_limit=length_of_190th_baseline, repr_freq=repr_freq)
-                except:
+                except Exception as e:
+                    LOG.warning('Failed to calculate the uvtaper for Field %s SPW %s robust %.1f; '
+                                'continuing without tapering.\n%s', repr_field, repr_spw, hm_robust, e)
                     hm_uvtaper = []
+
                 if hm_uvtaper != []:
                     # Add sensitivity entries with actual tapering
                     beams[(hm_robust, str(hm_uvtaper), 'repBW')], known_synthesized_beams = image_heuristics.synthesized_beam(
@@ -520,6 +527,8 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 theoretical_sensitivity=cqa.quantity(sensitivity, 'Jy/beam'),
                                 observed_sensitivity=None))
                         except Exception as e:
+                            LOG.warning('Failed to calculate the tapered repBW sensitivity for Field %s SPW %s '
+                                        'robust %.1f.\n%s', repr_field, repr_spw, hm_robust, e)
                             sensitivities.append(Sensitivity(
                                 array=array,
                                 intent='TARGET',
@@ -580,7 +589,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 uvtaper=hm_uvtaper,
                                 theoretical_sensitivity=_sensitivity,
                                 observed_sensitivity=None))
-                    except:
+                    except Exception as e:
+                        LOG.warning('Failed to calculate the tapered aggBW sensitivity for Field %s SPW %s '
+                                    'robust %.1f.\n%s', repr_field, cont_spw, hm_robust, e)
                         for _ in cont_sens_bw_modes:
                             sensitivities.append(Sensitivity(
                                 array=array,
