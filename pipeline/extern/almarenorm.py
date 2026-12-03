@@ -103,7 +103,7 @@ mycb=cbtool()
 
 # Interface function for use by ALMA Pipeline renormalization task (PIPE-1687).
 def alma_renorm(vis: str, spw: List[int], create_cal_table: bool, threshold: Union[None, float], excludechan: Dict,
-        atm_auto_exclude: bool, bwthreshspw: Dict, caltable: str) -> tuple:   ## PIPE-1469 for bwthreshspw
+        atm_auto_exclude: bool, bwthreshspw: Dict, caltable: str, fill_cal_table: bool = False) -> tuple:   ## PIPE-1469 for bwthreshspw
     """
     Interface function for ALMA Pipeline: this runs the ALMA renormalization
     heuristic for input vis, and returns statistics and metadata required by
@@ -134,6 +134,10 @@ def alma_renorm(vis: str, spw: List[int], create_cal_table: bool, threshold: Uni
             up the SpWs, e.g. 120e6 
         caltable: Name of the caltable that renorm will create and write
             results to. 
+        fill_cal_table: also write unity (1.0) solutions for target/SpW
+            combinations that need no correction, including TDM SpWs (True), or
+            only solutions for those that exceed the threshold (False, default).
+            Only used when create_cal_table is True.
 
     Returns: 8-tuple containing:
         - boolean declaring whether data are all TDM
@@ -163,7 +167,7 @@ def alma_renorm(vis: str, spw: List[int], create_cal_table: bool, threshold: Uni
     # Only attempt the correction if the data are not all TDM.
     if not alltdm:
         # Run the renormalisation.
-        rn.renormalize(createCalTable=create_cal_table, fillTable=create_cal_table, docorrThresh=threshold, spws=spw, excludechan=excludechan,
+        rn.renormalize(createCalTable=create_cal_table, fillTable=create_cal_table and fill_cal_table, docorrThresh=threshold, spws=spw, excludechan=excludechan,
                        atmAutoExclude=atm_auto_exclude, bwthreshspw=bwthreshspw, datacolumn='DATA') 
 
         # Create spectra plots.
