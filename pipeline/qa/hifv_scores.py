@@ -33,6 +33,7 @@ __all__ = [
     'score_finalcals_bp_phase_rms_outliers',
     'score_finalcals_bpcal_unflagged_time',
     'score_finalcals_median_delay',
+    'score_finalcals_phase_decoherence',
     'score_flagged_ant_spw',
     'score_flagged_vla_baddef',
     'score_fluxboot',
@@ -1122,5 +1123,133 @@ def score_finalcals_bp_phase_rms_outliers(
                 scores.append(
                     pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to)
                 )
+
+    return scores
+
+
+def _read_phase_gaintable(caltable: str) -> dict[str, np.ndarray]:
+    """Read the columns of a phase gain (G) table needed to compare solutions; phases in degrees."""
+    with casa_tools.TableReader(caltable) as tb:
+        columns = {col: tb.getcol(col) for col in ('ANTENNA1', 'SPECTRAL_WINDOW_ID', 'FIELD_ID', 'SCAN_NUMBER', 'TIME')}
+        columns['PHASE'] = np.angle(tb.getcol('CPARAM')[:, 0, :], deg=True)  # (npol, nrow)
+        columns['FLAG'] = tb.getcol('FLAG')[:, 0, :]
+    return columns
+
+
+def _short_minus_long_phase(
+    short_table: str, long_table: str, max_gap_s: dict[int, float] | None = None
+) -> dict[tuple[int, int], np.ndarray]:
+    """Short-solint minus long-solint phase differences (deg, wrapped to +/-180) per antenna and spw.
+
+    Each unflagged short solution is compared with the long solution of the same antenna, spw and field
+    that is nearest in time; polarizations are compared separately. The scan number is not used: with
+    combine='scan', one long solution can span contiguous scans but carries only one scan number.
+    Short solutions more than ``max_gap_s[spw]`` seconds from the nearest long solution (e.g. a visit
+    without a long solution) are skipped; spws not in ``max_gap_s`` have no limit.
+    """
+    max_gap_s = max_gap_s or {}
+    short = _read_phase_gaintable(short_table)
+    long_ = _read_phase_gaintable(long_table)
+    key_cols = ('ANTENNA1', 'SPECTRAL_WINDOW_ID', 'FIELD_ID')
+
+    long_rows = collections.defaultdict(list)
+    for row, key in enumerate(zip(*(long_[col] for col in key_cols))):
+        long_rows[key].append(row)
+    short_rows = collections.defaultdict(list)
+    for row, key in enumerate(zip(*(short[col] for col in key_cols))):
+        short_rows[key].append(row)
+
+    diffs = collections.defaultdict(list)
+    for key, s_rows in short_rows.items():
+        if key not in long_rows:
+            continue
+        l_rows = np.array(long_rows[key])
+        l_rows = l_rows[np.argsort(long_['TIME'][l_rows])]
+        l_times = long_['TIME'][l_rows]
+        s_rows = np.array(s_rows)
+        s_times = short['TIME'][s_rows]
+        # nearest long solution in time
+        if len(l_times) == 1:
+            pos = np.zeros(len(s_rows), dtype=int)
+        else:
+            pos = np.clip(np.searchsorted(l_times, s_times), 1, len(l_times) - 1)
+            pos = np.where(np.abs(l_times[pos - 1] - s_times) <= np.abs(l_times[pos] - s_times), pos - 1, pos)
+        match = l_rows[pos]
+        close = np.abs(long_['TIME'][match] - s_times) <= max_gap_s.get(int(key[1]), np.inf)
+        good = ~short['FLAG'][:, s_rows] & ~long_['FLAG'][:, match] & close
+        diff = (short['PHASE'][:, s_rows] - long_['PHASE'][:, match] + 180.0) % 360.0 - 180.0
+        diffs[(int(key[0]), int(key[1]))].append(diff[good])
+
+    return {key: np.concatenate(values) for key, values in diffs.items()}
+
+
+@log_qa
+def score_finalcals_phase_decoherence(
+    ms,
+    short_table: str,
+    long_table: str,
+    long_solint_per_band: dict[str, float] | None = None,
+    limit_deg2: float = 60.0,
+    max_antennas: int = 2,
+) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on the short-minus-long solint phase scatter per antenna, per band.
+
+    PIPE-2585: the long-solint phase gains are subtracted from the short-solint phase gains (same
+    antenna, spw and field, nearest in time within one long solint, ``long_solint_per_band`` in
+    seconds from hifv_solint). Per antenna and band, the variance is the mean
+    squared phase difference (deg^2) over all spws, polarizations and solutions, i.e. the square of
+    the short-solint phase RMS. If more than ``max_antennas`` antennas have a variance above
+    ``limit_deg2``, the band is scored 0.55 (< 0.6), indicating significant decoherence. One score is
+    returned per band with solutions in both tables. The exported metric is the number of antennas
+    above the limit.
+    """
+    spw2band = ms.get_vla_spw2band()
+    max_gap_s = {
+        spw: long_solint_per_band[band]
+        for spw, band in spw2band.items()
+        if long_solint_per_band and long_solint_per_band.get(band, 0) > 0
+    }
+    diffs = _short_minus_long_phase(short_table, long_table, max_gap_s)
+    science_spws = {spw.id for spw in ms.get_spectral_windows(science_windows_only=True)}
+    antenna_names = {ant.id: ant.name for ant in ms.antennas}
+    scores = []
+
+    for band in sorted(set(spw2band.values())):
+        # PIPE-2634 convention: report KU and KA bands with two letters.
+        band_label = 'K' + band if band in ('U', 'A') else band
+        where = f'{band_label} band'
+        band_spws = {spw for spw, spw_band in spw2band.items() if spw_band == band and spw in science_spws}
+
+        per_ant = collections.defaultdict(list)
+        for (ant, spw), values in diffs.items():
+            if spw in band_spws and values.size:
+                per_ant[ant].append(values)
+        if not per_ant:
+            continue
+
+        variance = {ant: float(np.mean(np.square(np.concatenate(values)))) for ant, values in per_ant.items()}
+        bad_ants = sorted((ant for ant, var in variance.items() if var > limit_deg2), key=variance.get, reverse=True)
+        summary = (
+            f'{len(bad_ants)} of {len(variance)} antennas in {where} have a short - long solint phase variance '
+            f'> {limit_deg2:g} deg^2'
+        )
+
+        if len(bad_ants) > max_antennas:
+            score = 0.55  # PIPE-2585: QA score < 0.6 for significant decoherence
+            names = ', '.join(f'{antenna_names.get(ant, str(ant))} ({variance[ant]:.1f} deg^2)' for ant in bad_ants)
+            longmsg = f'{summary} ({names})'
+            shortmsg = f'Significant phase decoherence in {where}'
+        else:
+            score = 1.0
+            longmsg = summary
+            shortmsg = f'No significant phase decoherence in {where}'
+
+        origin = pqa.QAOrigin(
+            metric_name='score_finalcals_phase_decoherence',
+            metric_score=len(bad_ants),
+            metric_units='antennas',
+        )
+        applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=band_spws)
+        scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
 
     return scores

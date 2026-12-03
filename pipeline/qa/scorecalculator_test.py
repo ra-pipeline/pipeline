@@ -644,3 +644,101 @@ def test_score_finalcals_bp_phase_rms_outliers_pools_bandpass_fields():
     # ea06 RR: median of [20, 2, 20, 2] over spws and fields is 11 deg, an outlier in both basebands
     assert [s.score for s in scores] == [0.33, 1.0, 0.33, 1.0]
     assert 'ea06 (11.00 deg)' in scores[0].longmsg
+
+
+def _gain_table(rows):
+    """Columns of a G table from rows of (ant, spw, field, scan, time, [phase per pol], [flag per pol])."""
+    ant, spw, field, scan, time, phase, flag = zip(*rows)
+    phase = np.radians(np.array(phase, dtype=float).T)  # (npol, nrow)
+    return {
+        'ANTENNA1': np.array(ant),
+        'SPECTRAL_WINDOW_ID': np.array(spw),
+        'FIELD_ID': np.array(field),
+        'SCAN_NUMBER': np.array(scan),
+        'TIME': np.array(time, dtype=float),
+        'CPARAM': np.exp(1j * phase)[:, np.newaxis, :],
+        'FLAG': np.array(flag, dtype=bool).T[:, np.newaxis, :],
+    }
+
+
+def _mock_gain_tables(reader, tables):
+    """Patch TableReader to serve the given {table name: columns} G tables."""
+
+    def open_table(name):
+        context = MagicMock()
+        context.__enter__.return_value.getcol.side_effect = tables[name].__getitem__
+        return context
+
+    reader.side_effect = open_table
+
+
+def _short_long_tables(scatter_deg, long_phase_deg=30.0, nant=4, nshort=10):
+    """Short and long solint tables for spws 0-3 (K: 0, 1; Ku: 2, 3), one field and scan.
+
+    The long table has one solution per antenna/spw; the short phases alternate between
+    long_phase +/- scatter_deg(ant, spw), so the short - long phase variance is scatter_deg**2.
+    """
+    short, long_ = [], []
+    for ant in range(nant):
+        for spw in range(4):
+            long_.append((ant, spw, 0, 1, 5.0, [long_phase_deg] * 2, [False] * 2))
+            for i in range(nshort):
+                offset = scatter_deg(ant, spw) * (1 if i % 2 == 0 else -1)
+                short.append((ant, spw, 0, 1, float(i), [long_phase_deg + offset] * 2, [False] * 2))
+    return {'short.tbl': _gain_table(short), 'long.tbl': _gain_table(long_)}
+
+
+@pytest.mark.parametrize(
+    'n_bad, expected_k_score',
+    [
+        # exactly 2 antennas above the limit is not "> 2 antennas"
+        (2, 1.0),
+        (3, 0.55),
+    ],
+)
+def test_score_finalcals_phase_decoherence(n_bad, expected_k_score):
+    """PIPE-2585: short - long solint phase variance > 60 deg^2 on > 2 antennas gives 0.55 for that band only."""
+    from pipeline.qa import hifv_scores
+
+    # K band (spws 0, 1): n_bad antennas scatter by 10 deg (variance 100 deg^2), the rest by 5 deg (25 deg^2).
+    def scatter(ant, spw):
+        return 10.0 if spw in (0, 1) and ant < n_bad else 5.0
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_gain_tables(reader, _short_long_tables(scatter))
+        scores = qacalc.score_finalcals_phase_decoherence(_mock_vla_ms_two_bands(), 'short.tbl', 'long.tbl')
+
+    assert [s.score for s in scores] == [expected_k_score, 1.0]
+    assert [s.applies_to.spw for s in scores] == [{0, 1}, {2, 3}]
+    assert scores[0].origin.metric_score == n_bad
+    assert scores[0].origin.metric_units == 'antennas'
+    assert scores[0].longmsg.startswith(
+        f'{n_bad} of 4 antennas in K band have a short - long solint phase variance > 60 deg^2'
+    )
+    assert scores[1].longmsg == '0 of 4 antennas in KU band have a short - long solint phase variance > 60 deg^2'
+    if expected_k_score < 1.0:
+        assert scores[0].shortmsg == 'Significant phase decoherence in K band'
+        assert scores[0].longmsg.endswith('(ea01 (100.0 deg^2), ea02 (100.0 deg^2), ea03 (100.0 deg^2))')
+
+
+def test_short_minus_long_phase_matches_nearest_long_solution():
+    """Short solutions use the nearest long solution of the same field within the max gap, across scans."""
+    from pipeline.qa import hifv_scores
+
+    # (scan, time, phase): scans 1 and 2 are contiguous; their second long solution (at 9.5 s) is
+    # labelled scan 1 but covers scan 2, as CASA does with combine='scan'.
+    short = [(0, 0, 0, scan, t, [phase] * 2, [False] * 2)
+             for scan, t, phase in ((1, 1.0, 2.0), (1, 2.0, -2.0), (2, 9.0, 92.0), (2, 10.0, 88.0),
+                                    (3, 1000.5, 182.0),  # wrapped to 2 deg
+                                    (4, 500.0, 45.0))]   # no long solution within 54 s: skipped
+    short += [(0, 0, 0, 1, 5.0, [0.0, 0.0], [True, True])]  # flagged: ignored
+    long_ = [
+        (0, 0, 0, 1, 1.5, [0.0] * 2, [False] * 2),
+        (0, 0, 0, 1, 9.5, [90.0] * 2, [False] * 2),
+        (0, 0, 0, 3, 1000.0, [180.0] * 2, [False] * 2),
+    ]
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_gain_tables(reader, {'short.tbl': _gain_table(short), 'long.tbl': _gain_table(long_)})
+        diffs = hifv_scores._short_minus_long_phase('short.tbl', 'long.tbl', max_gap_s={0: 54.0})
+
+    np.testing.assert_allclose(np.sort(diffs[(0, 0)]), [-2.0, -2.0, -2.0, -2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0])

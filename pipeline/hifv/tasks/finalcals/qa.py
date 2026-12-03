@@ -60,6 +60,18 @@ class FinalcalsQAHandler(pqa.QAPlugin):
                 LOG.warning('Unable to compute the finalcals bandpass phase RMS outlier QA score for %s: %s',
                             m.basename, ex)
                 LOG.debug('Traceback for finalcals bandpass phase RMS outlier QA score', exc_info=True)
+
+            # PIPE-2585: short - long solint phase variance > 60 deg^2 on > 2 antennas (decoherence), per band.
+            try:
+                longsolint = context.evla['msinfo'][m.name].longsolint
+                scores.extend(
+                    qacalc.score_finalcals_phase_decoherence(
+                        m, result.phaseshortgaincaltable, result.finalphasegaincaltable, longsolint
+                    )
+                )
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals phase decoherence QA score for %s: %s', m.basename, ex)
+                LOG.debug('Traceback for finalcals phase decoherence QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
             scores = [
