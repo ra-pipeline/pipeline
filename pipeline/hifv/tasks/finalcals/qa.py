@@ -72,6 +72,13 @@ class FinalcalsQAHandler(pqa.QAPlugin):
             except Exception as ex:
                 LOG.warning('Unable to compute the finalcals phase decoherence QA score for %s: %s', m.basename, ex)
                 LOG.debug('Traceback for finalcals phase decoherence QA score', exc_info=True)
+
+            # PIPE-2585: phase jumps > 50 deg between consecutive complex gain calibrator visits, per spw.
+            try:
+                scores.extend(qacalc.score_finalcals_phase_jumps(m, result.finalphasegaincaltable))
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals phase jump QA score for %s: %s', m.basename, ex)
+                LOG.debug('Traceback for finalcals phase jump QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
             scores = [

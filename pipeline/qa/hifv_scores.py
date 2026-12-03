@@ -34,6 +34,7 @@ __all__ = [
     'score_finalcals_bpcal_unflagged_time',
     'score_finalcals_median_delay',
     'score_finalcals_phase_decoherence',
+    'score_finalcals_phase_jumps',
     'score_flagged_ant_spw',
     'score_flagged_vla_baddef',
     'score_fluxboot',
@@ -1250,6 +1251,75 @@ def score_finalcals_phase_decoherence(
             metric_units='antennas',
         )
         applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=band_spws)
+        scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
+
+    return scores
+
+
+@log_qa
+def score_finalcals_phase_jumps(
+    ms, caltable: str, limit_deg: float = 50.0, min_antennas: int = 1
+) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on phase jumps between consecutive complex gain calibrator visits, per spw.
+
+    PIPE-2585: in the long-solint phase gain table (one solution per calibrator visit), the phase of
+    each antenna and polarization is compared between consecutive visits to the same complex gain
+    calibrator (PHASE intent) field. Solutions within one visit (scan) are averaged as phasors. If at
+    least ``min_antennas`` antennas show a jump > ``limit_deg`` (wrapped to +/-180 deg), the spw is
+    scored SCORE_THRESHOLD_ERROR (< 0.5). One score is returned per science spw with at least two
+    visits to a phase calibrator. The exported metric is the number of antennas with a jump.
+    """
+    table = _read_phase_gaintable(caltable)
+    phase_fields = {field.id for field in ms.fields if 'PHASE' in field.intents}
+    science_spws = {spw.id for spw in ms.get_spectral_windows(science_windows_only=True)}
+    antenna_names = {ant.id: ant.name for ant in ms.antennas}
+
+    # (spw, field, antenna, pol) -> scan -> [time, unit phasors]
+    visits = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, []]))
+    for row in range(len(table['TIME'])):
+        spw, field = int(table['SPECTRAL_WINDOW_ID'][row]), int(table['FIELD_ID'][row])
+        if field not in phase_fields or spw not in science_spws:
+            continue
+        for pol in range(table['PHASE'].shape[0]):
+            if table['FLAG'][pol, row]:
+                continue
+            visit = visits[(spw, field, int(table['ANTENNA1'][row]), pol)][int(table['SCAN_NUMBER'][row])]
+            visit[0] = table['TIME'][row]
+            visit[1].append(np.exp(1j * np.radians(table['PHASE'][pol, row])))
+
+    max_jump = collections.defaultdict(dict)  # spw -> antenna -> largest jump (deg)
+    for (spw, field, ant, pol), per_scan in visits.items():
+        ordered = sorted(per_scan.values(), key=lambda visit: visit[0])
+        phases = [np.angle(np.mean(phasors), deg=True) for _, phasors in ordered]
+        for before, after in zip(phases[:-1], phases[1:]):
+            jump = abs((after - before + 180.0) % 360.0 - 180.0)
+            max_jump[spw][ant] = max(jump, max_jump[spw].get(ant, 0.0))
+
+    scores = []
+    for spw in sorted(max_jump):
+        bad_ants = sorted(
+            (ant for ant, jump in max_jump[spw].items() if jump > limit_deg), key=max_jump[spw].get, reverse=True
+        )
+        if bad_ants and len(bad_ants) >= min_antennas:
+            score = rendererutils.SCORE_THRESHOLD_ERROR
+            names = ', '.join(f'{antenna_names.get(ant, str(ant))} ({max_jump[spw][ant]:.1f} deg)' for ant in bad_ants)
+            longmsg = (
+                f'Phase jumps > {limit_deg:g} deg between consecutive phase calibrator visits in spw {spw} '
+                f'on {len(bad_ants)} antenna(s): {names}'
+            )
+            shortmsg = f'Phase jumps > {limit_deg:g} deg in spw {spw}'
+        else:
+            score = 1.0
+            longmsg = (
+                f'No phase jumps > {limit_deg:g} deg between consecutive phase calibrator visits in spw {spw} '
+                f'on {min_antennas} or more antenna(s)'
+            )
+            shortmsg = f'No phase jumps > {limit_deg:g} deg in spw {spw}'
+
+        origin = pqa.QAOrigin(
+            metric_name='score_finalcals_phase_jumps', metric_score=len(bad_ants), metric_units='antennas'
+        )
+        applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw={spw})
         scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
 
     return scores

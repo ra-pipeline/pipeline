@@ -742,3 +742,54 @@ def test_short_minus_long_phase_matches_nearest_long_solution():
         diffs = hifv_scores._short_minus_long_phase('short.tbl', 'long.tbl', max_gap_s={0: 54.0})
 
     np.testing.assert_allclose(np.sort(diffs[(0, 0)]), [-2.0, -2.0, -2.0, -2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+
+
+@pytest.mark.parametrize('min_antennas, expected_scores', [(1, [0.33, 1.0]), (2, [1.0, 1.0])])
+def test_score_finalcals_phase_jumps(min_antennas, expected_scores):
+    """PIPE-2585: a > 50 deg phase jump between consecutive phase calibrator visits gives a low spw score."""
+    from pipeline.qa import hifv_scores
+
+    ms = MagicMock()
+    ms.basename = 'test.ms'
+    fields = []
+    for field_id, intents in ((0, {'BANDPASS'}), (1, {'PHASE'})):
+        field = MagicMock()
+        field.id, field.intents = field_id, intents
+        fields.append(field)
+    ms.fields = fields
+    spws = []
+    for spw_id in (0, 1):
+        spw = MagicMock()
+        spw.id = spw_id
+        spws.append(spw)
+    ms.get_spectral_windows.return_value = spws
+    antennas = []
+    for ant_id in (0, 1):
+        antenna = MagicMock()
+        antenna.id, antenna.name = ant_id, f'ea{ant_id + 1:02d}'
+        antennas.append(antenna)
+    ms.antennas = antennas
+
+    # Phase calibrator (field 1) visits in scans 2 and 4: ea01 jumps 170 -> -130 deg (60 deg after wrapping)
+    # in spw 0 and 40 deg in spw 1. The bandpass calibrator (field 0) jumps 90 deg but is not checked.
+    rows = []
+    for spw, jump in ((0, 60.0), (1, 40.0)):
+        for ant in (0, 1):
+            first = 170.0 if ant == 0 else 10.0
+            second = first + (jump if ant == 0 else 5.0)
+            rows += [(ant, spw, 1, 2, 100.0, [first] * 2, [False] * 2),
+                     (ant, spw, 1, 4, 700.0, [second] * 2, [False] * 2),
+                     (ant, spw, 0, 1, 10.0, [0.0] * 2, [False] * 2),
+                     (ant, spw, 0, 3, 400.0, [90.0] * 2, [False] * 2)]
+
+    with patch.object(hifv_scores.casa_tools, 'TableReader') as reader:
+        _mock_gain_tables(reader, {'long.tbl': _gain_table(rows)})
+        scores = qacalc.score_finalcals_phase_jumps(ms, 'long.tbl', min_antennas=min_antennas)
+
+    assert [s.score for s in scores] == expected_scores
+    assert [s.applies_to.spw for s in scores] == [{0}, {1}]
+    assert [s.origin.metric_score for s in scores] == [1, 0]
+    if expected_scores[0] < 1.0:
+        assert scores[0].longmsg == (
+            'Phase jumps > 50 deg between consecutive phase calibrator visits in spw 0 on 1 antenna(s): ea01 (60.0 deg)'
+        )
