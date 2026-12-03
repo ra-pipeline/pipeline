@@ -369,3 +369,127 @@ def test_score_finalcals_median_delay_without_data_description():
     assert [s.score for s in scores] == [0.33, 1.0]
     assert scores[0].longmsg.startswith('Median delay > 100 ns for polarization 0 ')
     assert '(0: 150.00 ns, 1: 2.00 ns)' in scores[0].longmsg
+
+
+def _mock_vla_ms_two_bands(nant=4):
+    """Mock VLA MS with K band (spws 0, 1) and Ku band (spws 2, 3) and antennas ea01..eaNN."""
+    ms = MagicMock()
+    ms.basename = 'test.ms'
+    ms.get_vla_spw2band.return_value = {0: 'K', 1: 'K', 2: 'U', 3: 'U'}
+    antennas = []
+    for ant in range(nant):
+        antenna = MagicMock()
+        antenna.id = ant
+        antenna.name = f'ea{ant + 1:02d}'
+        antennas.append(antenna)
+    ms.antennas = antennas
+    science_spws = []
+    for spw_id in range(5):
+        spw = MagicMock()
+        spw.id = spw_id
+        science_spws.append(spw)
+    ms.get_spectral_windows.return_value = science_spws
+    return ms
+
+
+def _flagged_soln(unflagged, total=10):
+    """Build a getCalFlaggedSoln()-like dict; unflagged[ant][spw] is the number of unflagged solutions per pol."""
+    return {
+        'antspw': {
+            ant: {
+                spw: {pol: {'total': total, 'flagged': float(total - n)} for pol in (0, 1)}
+                for spw, n in enumerate(per_spw)
+            }
+            for ant, per_spw in enumerate(unflagged)
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    'k_unflagged, expected_k_score, expected_bad',
+    [
+        # all antennas have 100 s left
+        ([10, 10, 10, 10], 1.0, 0),
+        # exactly half of the antennas is not a majority
+        ([1, 1, 10, 10], 1.0, 2),
+        # 3 of 4 antennas with 10 s left
+        ([1, 1, 1, 10], 0.33, 3),
+        # exactly 30 s counts as too little (<= 30 s)
+        ([3, 3, 3, 4], 0.33, 3),
+    ],
+)
+def test_score_finalcals_bpcal_unflagged_time(k_unflagged, expected_k_score, expected_bad):
+    """PIPE-2585: <= 30 s of unflagged BP calibrator data on most antennas gives a low score for that band only."""
+    # spws 0, 1 (K band) use the given counts per antenna; spws 2, 3 (Ku band) keep all 10 solutions.
+    flagged_soln = _flagged_soln([[n, n, 10, 10] for n in k_unflagged])
+
+    scores = qacalc.score_finalcals_bpcal_unflagged_time(_mock_vla_ms_two_bands(), flagged_soln, {'K': 10.0, 'U': 10.0})
+
+    assert [s.score for s in scores] == [expected_k_score, 1.0]
+    assert [s.applies_to.spw for s in scores] == [{0, 1}, {2, 3}]
+    assert scores[0].origin.metric_score == expected_bad
+    assert scores[0].origin.metric_units == 'antennas'
+    assert scores[0].longmsg.startswith(
+        f'{expected_bad} of 4 antennas in K band have <= 30 s of unflagged BP calibrator data '
+        '(median over spws) in at least one polarization'
+    )
+    assert scores[1].longmsg == (
+        '0 of 4 antennas in KU band have <= 30 s of unflagged BP calibrator data '
+        '(median over spws) in at least one polarization'
+    )
+    if expected_k_score < 1.0:
+        assert scores[0].shortmsg == 'Little unflagged BP calibrator data in K band'
+        assert scores[0].longmsg.endswith('(ea01, ea02, ea03)')
+
+
+def test_score_finalcals_bpcal_unflagged_time_uses_median_over_spws():
+    """One fully flagged spw does not make an antenna bad if the median over its spws is above 30 s."""
+    # K band has spws 0, 1; add spw 4 to K so each antenna has three K spws: two good, one fully flagged.
+    ms = _mock_vla_ms_two_bands()
+    ms.get_vla_spw2band.return_value = {0: 'K', 1: 'K', 2: 'U', 3: 'U', 4: 'K'}
+    flagged_soln = _flagged_soln([[10, 10, 10, 10, 0]] * 4)
+
+    scores = qacalc.score_finalcals_bpcal_unflagged_time(ms, flagged_soln, {'K': 10.0, 'U': 10.0})
+
+    assert [s.score for s in scores] == [1.0, 1.0]
+    assert scores[0].origin.metric_score == 0
+
+
+def test_score_finalcals_bpcal_unflagged_time_any_polarization_makes_antenna_bad():
+    """One fully flagged polarization makes an antenna bad, even if the other polarization is fine."""
+    flagged_soln = _flagged_soln([[10, 10, 10, 10]] * 4)
+    for ant in (0, 1, 2):
+        for spw in (0, 1):
+            flagged_soln['antspw'][ant][spw][1]['flagged'] = 10.0  # second polarization fully flagged in K band
+
+    scores = qacalc.score_finalcals_bpcal_unflagged_time(_mock_vla_ms_two_bands(), flagged_soln, {'K': 10.0, 'U': 10.0})
+
+    assert [s.score for s in scores] == [0.33, 1.0]
+    assert scores[0].origin.metric_score == 3
+    assert scores[0].longmsg.endswith('(ea01, ea02, ea03)')
+
+
+def test_score_finalcals_bpcal_unflagged_time_skips_band_without_solint():
+    """A band without a valid solution interval is skipped with a warning; the other bands are still scored."""
+    from pipeline.qa import hifv_scores
+
+    flagged_soln = _flagged_soln([[10, 10, 10, 10]] * 4)
+    with patch.object(hifv_scores.LOG, 'warning') as mock_warning:
+        scores = qacalc.score_finalcals_bpcal_unflagged_time(
+            _mock_vla_ms_two_bands(), flagged_soln, {'K': 0.0, 'U': 10.0}
+        )
+
+    assert [s.applies_to.spw for s in scores] == [{2, 3}]
+    mock_warning.assert_called_once()
+    assert mock_warning.call_args.args[2] == 'K'
+
+
+def test_score_finalcals_bpcal_unflagged_time_science_spws_only():
+    """Non-science spws of a band are not listed in applies_to."""
+    ms = _mock_vla_ms_two_bands()
+    ms.get_vla_spw2band.return_value = {0: 'K', 1: 'K', 2: 'U', 3: 'U', 9: 'K'}  # spw 9: non-science K-band spw
+    flagged_soln = _flagged_soln([[10, 10, 10, 10]] * 4)
+
+    scores = qacalc.score_finalcals_bpcal_unflagged_time(ms, flagged_soln, {'K': 10.0, 'U': 10.0})
+
+    assert [s.applies_to.spw for s in scores] == [{0, 1}, {2, 3}]

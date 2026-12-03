@@ -30,6 +30,7 @@ __all__ = [
     'calc_vla_science_frac_total_flagged',
     'countbaddelays',
     'score_contdat_applied',
+    'score_finalcals_bpcal_unflagged_time',
     'score_finalcals_median_delay',
     'score_flagged_ant_spw',
     'score_flagged_vla_baddef',
@@ -900,7 +901,7 @@ def score_finalcals_median_delay(ms, caltable: str, limit_ns: float = 100.0) -> 
                 try:
                     label = dd.get_polarization_label(ipol)
                 except Exception:
-                    # e.g. no data description for this spw: fall back to the polarization index
+                    # no data description for this spw, fall back to the polarization index
                     label = str(ipol)
                 unflagged = delays[ipol, rows][~flags[ipol, rows]]
                 median_delays[label] = float(np.median(unflagged)) if unflagged.size else None
@@ -939,10 +940,71 @@ def score_finalcals_median_delay(ms, caltable: str, limit_ns: float = 100.0) -> 
                 metric_units='ns',
             )
             applies_to = pqa.TargetDataSelection(vis=applies_to_vis, spw=set(bb_spws))
-            scores.append(
-                pqa.QAScore(
-                    score, longmsg=longmsg, shortmsg=shortmsg, vis=ms.basename, origin=origin, applies_to=applies_to
-                )
+            scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
+
+    return scores
+
+
+@log_qa
+def score_finalcals_bpcal_unflagged_time(
+    ms, flagged_soln: dict, solint_per_band: dict[str, float], limit_s: float = 30.0
+) -> list[pqa.QAScore]:
+    """Evaluate QA scores based on the unflagged BP calibrator time left per antenna, per band."""
+    spw2band = ms.get_vla_spw2band()
+    science_spws = {spw.id for spw in ms.get_spectral_windows(science_windows_only=True)}
+    antenna_names = {ant.id: ant.name for ant in ms.antennas}
+    scores = []
+
+    for band, solint in solint_per_band.items():
+        # PIPE-2634 convention: report KU and KA bands with two letters.
+        band_label = 'K' + band if band in ('U', 'A') else band
+        band_spws = {spw for spw, spw_band in spw2band.items() if spw_band == band and spw in science_spws}
+
+        unflagged_time = {}  # antenna id -> unflagged time (s) of its worst polarization (median over spws)
+        for ant, spw_dict in flagged_soln.get('antspw', {}).items():
+            times_per_pol = collections.defaultdict(list)
+            for spw, pol_dict in spw_dict.items():
+                if spw in band_spws:
+                    for pol, pol_stats in pol_dict.items():
+                        times_per_pol[pol].append((pol_stats['total'] - pol_stats['flagged']) * solint)
+            if times_per_pol:
+                unflagged_time[ant] = float(min(np.median(times) for times in times_per_pol.values()))
+
+        if not unflagged_time:
+            continue
+        if not solint or solint <= 0:
+            LOG.warning(
+                '%s: no valid BP calibrator solution interval for %s band; '
+                'skipping the unflagged BP calibrator time QA score.',
+                ms.basename,
+                band_label,
             )
+            continue
+
+        bad_ants = sorted(ant for ant, t in unflagged_time.items() if t <= limit_s)
+        n_ant = len(unflagged_time)
+        where = f'{band_label} band'
+        summary = (
+            f'{len(bad_ants)} of {n_ant} antennas in {where} have <= {limit_s:g} s of unflagged '
+            f'BP calibrator data (median over spws) in at least one polarization'
+        )
+
+        if len(bad_ants) > n_ant / 2:
+            score = rendererutils.SCORE_THRESHOLD_ERROR
+            names = ', '.join(antenna_names.get(ant, str(ant)) for ant in bad_ants)
+            longmsg = f'{summary} ({names})'
+            shortmsg = f'Little unflagged BP calibrator data in {where}'
+        else:
+            score = 1.0
+            longmsg = summary
+            shortmsg = f'Sufficient unflagged BP calibrator data in {where}'
+
+        origin = pqa.QAOrigin(
+            metric_name='score_finalcals_bpcal_unflagged_time',
+            metric_score=len(bad_ants),
+            metric_units='antennas',
+        )
+        applies_to = pqa.TargetDataSelection(vis={ms.basename}, spw=band_spws)
+        scores.append(pqa.QAScore(score, longmsg=longmsg, shortmsg=shortmsg, origin=origin, applies_to=applies_to))
 
     return scores

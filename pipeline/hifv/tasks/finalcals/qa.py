@@ -41,6 +41,17 @@ class FinalcalsQAHandler(pqa.QAPlugin):
             except Exception as ex:
                 LOG.warning('Unable to compute the finalcals median delay QA score for %s: %s', m.basename, ex)
                 LOG.debug('Traceback for finalcals median delay QA score', exc_info=True)
+
+            # PIPE-2585: <= 30 s of unflagged BP calibrator data on the majority of antennas, per band.
+            try:
+                shortsol1 = context.evla['msinfo'][m.name].shortsol1
+                scores.extend(
+                    qacalc.score_finalcals_bpcal_unflagged_time(m, result.flaggedSolnApplycalbandpass, shortsol1)
+                )
+            except Exception as ex:
+                LOG.warning('Unable to compute the finalcals BP calibrator unflagged time QA score for %s: %s',
+                            m.basename, ex)
+                LOG.debug('Traceback for finalcals BP calibrator unflagged time QA score', exc_info=True)
         else:
             LOG.error('Error with bandpass and/or delay table.')
             scores = [
