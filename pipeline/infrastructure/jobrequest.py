@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import casaplotms
 import casatasks
 
-from . import logging, utils
+from . import logging, plotms, utils
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -259,6 +259,12 @@ class JobRequest:
         CASACALLS_LOG.debug(sorted_msg)
 
         try:
+            if self.fn_name == 'plotms' and plotms.is_disabled():
+                arguments = {arg.name: arg.value for arg in self._positional + self._keyword}
+                LOG.warning('Bypassing plotms (PIPELINE_DISABLE_PLOTMS); output images are placeholders: %s', msg)
+                return plotms.create_placeholder(
+                    plotfile=arguments.get('plotfile', ''), overwrite=arguments.get('overwrite', False)
+                )
             return self.fn(*self.args, **self.kw)
         finally:
             for hook in POSTHOOKS:
