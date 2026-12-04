@@ -1617,9 +1617,9 @@ class ImageParamsHeuristics:
     def get_fractional_bandwidth(self, spwspec):
         """Return fractional bandwidth across the native MS SPW(s) in ``spwspec``.
 
-        Unlike :meth:`fractional_bw`, which computes the fractional bandwidth of a
-        specific imaged cube grid, this uses raw SPW frequency limits from the
-        reference MS (e.g., for continuum ``nterms`` heuristics).
+        Unlike :meth:`_cube_fractional_bw`, which computes the fractional bandwidth
+        of a specific imaged cube grid, this uses raw SPW frequency limits from
+        the reference MS (e.g., for continuum ``nterms`` heuristics).
         """
         freq_limits = self.get_min_max_freq(spwspec)
         return 2.0 * (freq_limits['abs_max_freq'] - freq_limits['abs_min_freq']) / \
@@ -2876,7 +2876,7 @@ class ImageParamsHeuristics:
         """Tclean psfcutoff parameter heuristics."""
         return None
 
-    def fractional_bw(
+    def _cube_fractional_bw(
         self,
         start: str | dict[str, Any] | None,
         width: str | dict[str, Any] | None,
@@ -2935,7 +2935,7 @@ class ImageParamsHeuristics:
         """
         if weighting != 'briggsbwtaper' or 'fracbw' not in inspect.signature(casatasks.tclean).parameters:
             return {}
-        frac_bw = self.fractional_bw(start, width, nchan)
+        frac_bw = self._cube_fractional_bw(start, width, nchan)
         return {'fracbw': frac_bw} if frac_bw is not None else {}
 
     def get_nfrms_multiplier(self, iteration, intent, specmode, imagename) -> None:

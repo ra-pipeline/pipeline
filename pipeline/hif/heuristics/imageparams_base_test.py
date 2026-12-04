@@ -24,15 +24,15 @@ def heuristics() -> ImageParamsHeuristics:
         ({'value': 100.0, 'unit': 'GHz'}, {'value': 10.0, 'unit': 'MHz'}, 10, (10 * 10e6) / (100e9 + 0.5 * 9 * 10e6)),
     ],
 )
-def test_fractional_bw_valid(
+def test_cube_fractional_bw_valid(
     heuristics: ImageParamsHeuristics,
     start: str | dict[str, float | str],
     width: str | dict[str, float | str],
     nchan: int,
     expected: float,
 ) -> None:
-    """Verify fractional bandwidth calculation for valid frequency grids."""
-    result = heuristics.fractional_bw(start, width, nchan)
+    """Verify cube fractional bandwidth calculation for valid frequency grids."""
+    result = heuristics._cube_fractional_bw(start, width, nchan)
     assert result is not None
     assert result == pytest.approx(expected)
 
@@ -53,14 +53,14 @@ def test_fractional_bw_valid(
         ('100.0GHz', '1.0km/s', 10),
     ],
 )
-def test_fractional_bw_invalid(
+def test_cube_fractional_bw_invalid(
     heuristics: ImageParamsHeuristics,
     start: str | None,
     width: str | None,
     nchan: int | None,
 ) -> None:
-    """Verify fractional_bw returns None when inputs do not form a valid frequency grid."""
-    assert heuristics.fractional_bw(start, width, nchan) is None
+    """Verify _cube_fractional_bw returns None when inputs do not form a valid frequency grid."""
+    assert heuristics._cube_fractional_bw(start, width, nchan) is None
 
 
 def test_tclean_fracbw_kwargs_supported(heuristics: ImageParamsHeuristics) -> None:
