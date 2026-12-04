@@ -464,7 +464,8 @@ import os
 import pipeline.infrastructure.renderer.htmlrenderer as hr
 from pipeline.infrastructure import launcher
 
-# Modify this to select which stage number to re-render weblog for.
+# Modify this to select which stage number to re-render weblog for
+# (see Environment Variables reference for details).
 os.environ['WEBLOG_RERENDER_STAGES'] = "16"
 
 context = launcher.Pipeline(context='last', loglevel='debug', plotlevel='default').context

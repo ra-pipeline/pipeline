@@ -394,7 +394,7 @@ The exception is `Applycal`, which switches mode depending on the calibration st
 applied: by default, the task will export the pipeline callibrary and run a single CASA
 `applycal` job that applies the exported callibrary file (see `Applycal.jobs_with_calapply`).
 However, if the calibration state includes a `uvcont` table or the user has explicitly set the
-`DISABLE_CASA_CALLIBRARY`[^3] environment variable to `True`, then calibrations will be
+`DISABLE_CASA_CALLIBRARY`[^3] environment variable to `True` (see {doc}`../../environment_variables`), then calibrations will be
 applied via multiple jobs.
 
 ### Export/Import Functionality

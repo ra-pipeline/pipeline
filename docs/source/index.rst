@@ -7,6 +7,8 @@
    :caption: Basics
 
    overview
+   icd
+   environment_variables
    acknowledgement
    releases
    qa
