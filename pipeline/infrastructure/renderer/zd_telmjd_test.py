@@ -9,12 +9,13 @@ grid to avoid the unnecessarily dense SQLD sampling grid, with a floor of
 
 Updated for PIPE-3305: the zenith-distance check compares the level of the
 series with its shape. The geodetic tables behind measures() change weekly.
-One update moves every value by the same 2.1e-08 deg, with a spread of
-9.8e-10 deg, and moves consecutive differences by at most 5.6e-10 deg. The
-level is not stable, so a fixed relative tolerance on each value is the wrong
-guard: rel=1e-5 is 2.27e-04 deg at 22.675 deg, larger than the smallest step
-of the series (2.1176e-04 deg). It accepts a value paired with the next
-timestamp for 5 of the 58 adjacent pairs.
+From the July 2026 data to the 2026-10-06 data, several updates moved every
+value by -2.16e-08 deg, with a spread of 9.8e-10 deg, and moved consecutive
+differences by at most 5.6e-10 deg. The level is not stable, so a fixed
+relative tolerance on each value is the wrong guard: rel=1e-5 is 2.27e-04 deg
+at 22.675 deg, larger than the smallest step of the series (2.1176e-04 deg).
+It accepts a value paired with the next timestamp for 5 of the 58 adjacent
+pairs.
 """
 import datetime
 import warnings
@@ -164,9 +165,10 @@ _TELMJDS = [
 
 
 # PIPE-3305: two checks replace the old per-value relative tolerance.
-# Level: one data refresh moves every value by the same 2.1e-08 deg (spread
-# 9.8e-10 deg). Pattern: consecutive differences drift by at most 5.6e-10 deg,
-# and the smallest step in the series is 2.1176e-04 deg.
+# Level: the data updates from July 2026 to 2026-10-06 moved every value by
+# -2.16e-08 deg (spread 9.8e-10 deg). Pattern: consecutive differences
+# drifted by at most 5.6e-10 deg, and the smallest step in the series is
+# 2.1176e-04 deg.
 _ZD_LEVEL_TOL = 1e-4  # deg, absorbs the constant offset a data refresh adds
 _ZD_PATTERN_TOL = 1e-7  # deg, checks the shape after the offset is removed
 _MEASURES_FP = '60ece9bd21e01000'  # fingerprint of the data these values came from
