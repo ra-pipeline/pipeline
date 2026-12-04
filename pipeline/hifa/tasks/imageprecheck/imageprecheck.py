@@ -338,6 +338,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=cqa.quantity(sensitivity, 'Jy/beam'),
                         observed_sensitivity=None))
+                    
+                    if sensitivity_bandwidth is None:
+                        sensitivity_bandwidth = cqa.quantity(sens_bw, 'Hz')
                 except Exception as e:
                     LOG.warning('Failed to calculate the repBW sensitivity for Field %s SPW %s robust %.1f.\n%s',
                                 repr_field, repr_spw, robust, e)
@@ -355,9 +358,6 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=None,
                         observed_sensitivity=None))
-                    sens_bw = 0.0
-
-                sensitivity_bandwidth = cqa.quantity(sens_bw, 'Hz')
 
             beams[(robust, str(default_uvtaper), 'aggBW')], known_synthesized_beams = image_heuristics.synthesized_beam(
                 [(repr_field, 'TARGET')], cont_spw, robust=robust, uvtaper=default_uvtaper,
@@ -402,6 +402,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=_sensitivity,
                         observed_sensitivity=None))
+                
+                if sensitivity_bandwidth is None and reprBW_mode not in ['nbin', 'repr_spw']:
+                    sensitivity_bandwidth = _bandwidth
             except Exception as e:
                 LOG.warning('Failed to calculate the aggBW sensitivity for Field %s SPW %s robust %.1f.\n%s',
                             repr_field, cont_spw, robust, e)
@@ -420,10 +423,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         uvtaper=default_uvtaper,
                         theoretical_sensitivity=None,
                         observed_sensitivity=None))
-                _bandwidth = 0.0
 
-            if sensitivity_bandwidth is None:
-                sensitivity_bandwidth = cqa.quantity(_bandwidth, 'Hz')
+        if sensitivity_bandwidth is None:
+            sensitivity_bandwidth = cqa.quantity(0.0, 'Hz')
 
         # Apply robust heuristic based on beam sizes for the used robust values.
         if reprBW_mode in ['nbin', 'repr_spw']:
