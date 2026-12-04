@@ -182,18 +182,19 @@ Parameters are defined in:
 
 - **PPR XML files** — task-specific settings for production runs
 - **Recipe procedures** — task parameters passed to `recipereducer`
-- **Environment variables** — global configuration (see [Interface Reference](pipeline_icd))
+- **Environment variables** — global configuration (see [Interface Reference](icd.md))
 
 ### What environment variables can I set?
 
 Key variables include:
 
 - `FLUX_SERVICE_URL` — ALMA flux density database URL
-- `JYPERKDB_URL` — Jy/K conversion database URL
+- `JYPERKDB_URL` — Jy/K conversion database URL (used by `casatasks.getjyperkalma` via `hsd_k2jycal`)
+- `ANTPOS_SERVICE_URL` — ALMA antenna position service URL
 - `SCIPIPE_ROOTDIR` — pipeline data root directory
-- `ENABLE_TIER0_PLOTMS` — enable/disable plotms visualization
+- `ENABLE_TIER0_PLOTMS` — enable Tier-0 parallel `plotms` execution (enabled by default)
 
-See [Environment Variables](pipeline_icd.md#environment-variables) for complete list.
+See [Environment Variables](environment_variables.md) for the complete tiered list.
 
 ## Data Products
 
@@ -240,7 +241,7 @@ Yes, the pipeline supports distributed execution via:
 - **Dask** — distributed framework for multi-node execution
 - **Condor** — with `PYTHON_CPU_COUNT` for CPU allocation
 
-See [Execution Environment](pipeline_icd.md#execution-environment-external-schedulers--workers) for details.
+See [Execution Environment](icd.md#execution-environment) for details.
 -->
 
 ## Troubleshooting
@@ -312,6 +313,7 @@ xvfb-run -a casa --nogui --nologger -c pipeline/runpipeline.py ppr_file.xml
 
 ## References
 
-- [Interface Reference](pipeline_icd) — API documentation
+- [Interface Reference](icd.md) — Interface Control Document
+- [Environment Variables](environment_variables.md) — Runtime environment variable reference
 - [Dependencies](devel/setup/dependencies) — Required packages
 - [Developer Setup](devel/setup/index) — Local development environment
