@@ -1453,7 +1453,7 @@ class SpwIdVsFreqChart:
                 rmin = min(rmin, abs(atmutil.get_spw_spec(vis=ms.name, spw_id=spwid)[2]))
 
         # 3. Frequency vs. ATM transmission
-        # PIPE-3294: limit number of data points to 4000
+        # PIPE-3294: limit number of data points to 4000 per LO tuning
         max_nchan = 4000
         frequency_ranges = []
         if self.context.project_summary.telescope == "ALMA":
