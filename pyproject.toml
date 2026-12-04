@@ -372,12 +372,15 @@ python = ">=3.13.18,<3.14"
 
 [tool.pixi.feature.casa674.pypi-dependencies]
 casashell = "==6.7.4.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
 
 [tool.pixi.feature.casa676.pypi-dependencies]
 casashell = "==6.7.6.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
 
 [tool.pixi.feature.casa677.pypi-dependencies]
 casashell = "==6.7.7.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
 
 [tool.pixi.feature.casa680.pypi-dependencies]
 casashell = "==6.8.0.*"
