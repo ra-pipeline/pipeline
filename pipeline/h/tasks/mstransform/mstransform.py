@@ -8,6 +8,7 @@ inherit from these base classes.
 from __future__ import annotations
 
 import collections.abc
+import operator
 import os
 import shutil
 from typing import TYPE_CHECKING, Any
@@ -44,9 +45,58 @@ class MstransformInputs(vdp.StandardInputs):
     chanbin = vdp.VisDependentProperty(default=1)
     timebin = vdp.VisDependentProperty(default='0s')
     datacolumn = vdp.VisDependentProperty(default='')
-    field = vdp.VisDependentProperty(default='')
-    intent = vdp.VisDependentProperty(default='')
-    spw = vdp.VisDependentProperty(default='')
+    intent = vdp.VisDependentProperty(default='TARGET')
+
+    @vdp.VisDependentProperty
+    def field(self) -> str:
+        """Select fields matching intent, filtering truncated final scans."""
+        fields = self.ms.get_fields(intent=self.intent)
+
+        if fields:
+            fields_by_id = sorted(fields, key=operator.attrgetter('id'))
+            last_field = fields_by_id[-1]
+
+            if getattr(last_field, 'source', None) is None:
+                fields.remove(last_field)
+                LOG.info('Truncated observation detected (no source for field): removing Field %s', last_field.id)
+            else:
+                requested_spws = set(self.ms.get_spectral_windows(self.spw))
+                if last_field.valid_spws.isdisjoint(requested_spws):
+                    LOG.info('Truncated observation detected (missing spws): removing Field %s', last_field.id)
+                    fields.remove(last_field)
+
+        unique_field_names = {f.name for f in fields}
+        field_ids = {f.id for f in fields}
+
+        if len(unique_field_names) == len(field_ids):
+            return ','.join(unique_field_names)
+        return ','.join(str(i) for i in field_ids)
+
+    def _filter_science_spws(self, task_arg: str | None = None) -> str:
+        """Return comma-separated science SPW IDs matching self.intent."""
+        if task_arg is None:
+            science_spws = self.ms.get_spectral_windows(science_windows_only=True)
+        else:
+            science_spws = self.ms.get_spectral_windows(task_arg=task_arg, science_windows_only=True)
+
+        if self.intent and self.intent != '*':
+            target_intents = {i.strip() for i in self.intent.split(',') if i.strip()}
+            filtered_spws = [s for s in science_spws if s.intents.intersection(target_intents)]
+        else:
+            filtered_spws = list(science_spws)
+
+        return ','.join(str(s.id) for s in filtered_spws)
+
+    @vdp.VisDependentProperty
+    def spw(self) -> str:
+        """Select science spectral windows matching intent."""
+        return self._filter_science_spws()
+
+    @spw.convert
+    def spw(self, value: str) -> str:
+        """Filter user-supplied spectral windows to science windows matching intent."""
+        return self._filter_science_spws(task_arg=value)
+
     outframe = vdp.VisDependentProperty(default='')
     regridms = vdp.VisDependentProperty(default=None)
     mode = vdp.VisDependentProperty(default='channel')

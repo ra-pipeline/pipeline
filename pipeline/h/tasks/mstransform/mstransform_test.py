@@ -17,10 +17,29 @@ def context(tmp_path, monkeypatch, request):
     mock_ms.basename = 'synthetic.ms'
     mock_ms.antenna_array.name = 'ALMA'
     mock_ms.start_time = {'m0': {'value': 54054.0, 'unit': 'd'}, 'refer': 'UTC', 'type': 'epoch'}
+
+    spw1 = mock.MagicMock(id=1, intents={'TARGET'})
+    spw2 = mock.MagicMock(id=2, intents={'TARGET'})
+    spw3 = mock.MagicMock(id=3, intents={'TARGET'})
+    spw16 = mock.MagicMock(id=16, intents={'TARGET'})
+    spw17 = mock.MagicMock(id=17, intents={'BANDPASS'})
+    all_spws = [spw1, spw2, spw3, spw16, spw17]
+
+    def get_spectral_windows(task_arg=None, science_windows_only=True):
+        if task_arg is None or task_arg == '':
+            return all_spws
+        selected = {s.strip() for s in str(task_arg).split(',') if s.strip()}
+        return [s for s in all_spws if str(s.id) in selected]
+
+    mock_ms.get_spectral_windows.side_effect = get_spectral_windows
+
+    mock_field = mock.MagicMock(id=0, valid_spws={spw1, spw2, spw3, spw16})
+    mock_field.name = 'Field1'
+    mock_field.source = mock.MagicMock()
+    mock_ms.get_fields.return_value = [mock_field]
+
     ctx.observing_run.measurement_sets.append(mock_ms)
     return ctx
-
-
 
 
 def test_base_mstransform_inputs_defaults(context):
@@ -32,9 +51,9 @@ def test_base_mstransform_inputs_defaults(context):
     assert inputs.chanbin == 1
     assert inputs.timebin == '0s'
     assert inputs.datacolumn == ''
-    assert inputs.field == ''
-    assert inputs.intent == ''
-    assert inputs.spw == ''
+    assert inputs.field == 'Field1'
+    assert inputs.intent == 'TARGET'
+    assert inputs.spw == '1,2,3,16'
     assert inputs.outframe == ''
     assert inputs.regridms is None
     assert inputs.mode == 'channel'
@@ -62,6 +81,36 @@ def test_base_mstransform_inputs_to_casa_args(context):
     assert casa_args['timeaverage'] is True
     assert 'parallel' not in casa_args
     assert 'per_spw' not in casa_args
+
+
+def test_base_mstransform_spw_wildcard_intent(context):
+    """Test that wildcard or empty intent returns all science SPWs without intent filtering."""
+    for intent in ('*', ''):
+        inputs = h_mst.MstransformInputs(
+            context=context,
+            vis='synthetic.ms',
+            intent=intent,
+        )
+        assert inputs.spw == '1,2,3,16,17'
+
+
+def test_base_mstransform_spw_convert_filters_by_intent(context):
+    """Test that spw.convert filters user-supplied SPWs by intent and handles whitespace."""
+    inputs_target = h_mst.MstransformInputs(
+        context=context,
+        vis='synthetic.ms',
+        spw='1, 17',
+        intent='TARGET',
+    )
+    assert inputs_target.spw == '1'
+
+    inputs_multi = h_mst.MstransformInputs(
+        context=context,
+        vis='synthetic.ms',
+        spw='1, 17',
+        intent='TARGET, BANDPASS',
+    )
+    assert inputs_multi.spw == '1,17'
 
 
 def test_base_mstransform_expand_task_args_per_spw(context):
@@ -174,4 +223,3 @@ def test_serial_mstransform_static_history():
     assert callable(h_mst.SerialMstransform._update_history)
     # Should execute without error when called directly on the class
     h_mst.SerialMstransform._update_history('vis.ms', 'out.ms')
-
