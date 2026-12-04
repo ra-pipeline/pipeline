@@ -193,8 +193,30 @@ class MstransformInputs(mstransform.MstransformInputs):
     parallel = sessionutils.parallel_inputs_impl(default=False)
 
     # docstring and type hints: supplements hif_mstransform
-    def __init__(self, context, output_dir=None, vis=None, input_data_type=None, datacolumn=None, all_eph_obj=None, outputvis=None, output_data_type=None,
-                 outframe=None, regridms=None, field=None, intent=None, spw=None, chanbin=None, timebin=None, per_spw=None, parallel=None):
+    def __init__(
+        self,
+        context,
+        output_dir=None,
+        vis=None,
+        input_data_type=None,
+        datacolumn=None,
+        all_eph_obj=None,
+        outputvis=None,
+        output_data_type=None,
+        outframe=None,
+        regridms=None,
+        field=None,
+        intent=None,
+        spw=None,
+        chanbin=None,
+        timebin=None,
+        per_spw=None,
+        parallel=None,
+        mode=None,
+        start=None,
+        width=None,
+        nchan=None,
+    ):
         """Initialize Inputs.
 
         Args:
@@ -257,6 +279,14 @@ class MstransformInputs(mstransform.MstransformInputs):
 
                 Default: ``None`` (equivalent to ``False``)
 
+            mode: Mode for regridding ('channel', 'frequency', 'velocity').
+
+            start: Start channel/frequency/velocity for regridding.
+
+            width: Width of output channel for regridding.
+
+            nchan: Number of output channels for regridding.
+
         """
         super().__init__(
             context,
@@ -271,6 +301,10 @@ class MstransformInputs(mstransform.MstransformInputs):
             timebin=timebin,
             outframe=outframe,
             regridms=regridms,
+            mode=mode,
+            start=start,
+            width=width,
+            nchan=nchan,
             per_spw=per_spw,
             parallel=parallel,
         )

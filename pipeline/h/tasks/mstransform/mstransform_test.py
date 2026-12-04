@@ -129,6 +129,21 @@ def test_hif_mstransform_to_casa_args(context):
     assert 'per_spw' not in casa_args
 
 
+def test_hif_mstransform_inputs_from_as_dict(context):
+    """Test that hif_mstransform.MstransformInputs accepts all keys from as_dict()."""
+    inputs = hif_mst.MstransformInputs(
+        context=context,
+        vis='synthetic.ms',
+        field='Field1',
+        spw='16',
+    )
+    reconstructed = hif_mst.MstransformInputs(context, **inputs.as_dict())
+    assert reconstructed.mode == 'channel'
+    assert reconstructed.start == ''
+    assert reconstructed.width == ''
+    assert reconstructed.nchan == -1
+
+
 def test_base_mstransform_empty_results_qa_and_renderer(context):
     """Test that QA handlers and weblog renderer handle empty results without exceptions."""
     from pipeline.h.tasks.mstransform import qa, renderer
