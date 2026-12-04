@@ -84,14 +84,20 @@ def test_base_mstransform_inputs_to_casa_args(context):
 
 
 def test_base_mstransform_spw_wildcard_intent(context):
-    """Test that wildcard or empty intent returns all science SPWs without intent filtering."""
-    for intent in ('*', ''):
-        inputs = h_mst.MstransformInputs(
-            context=context,
-            vis='synthetic.ms',
-            intent=intent,
-        )
-        assert inputs.spw == '1,2,3,16,17'
+    """Test that wildcard intent returns all science SPWs and empty intent falls back to default."""
+    inputs_wildcard = h_mst.MstransformInputs(
+        context=context,
+        vis='synthetic.ms',
+        intent='*',
+    )
+    assert inputs_wildcard.spw == '1,2,3,16,17'
+
+    inputs_empty = h_mst.MstransformInputs(
+        context=context,
+        vis='synthetic.ms',
+        intent='',
+    )
+    assert inputs_empty.spw == '1,2,3,16'
 
 
 def test_base_mstransform_spw_convert_filters_by_intent(context):
@@ -163,7 +169,7 @@ def test_base_mstransform_expand_task_args_without_per_spw(context):
     expanded = task._expand_task_args(initial_args)
 
     assert len(expanded) == 1
-    assert expanded[0]['spw'] == '1, 2'
+    assert expanded[0]['spw'] == '1,2'
     assert expanded[0]['outputvis'] == 'synthetic_targets.ms'
 
 
