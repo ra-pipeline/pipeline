@@ -113,6 +113,22 @@ def test_base_mstransform_spw_convert_filters_by_intent(context):
     assert inputs_multi.spw == '1,17'
 
 
+def test_base_mstransform_field_preserves_order(context):
+    """Test that default field selection preserves MS field order via utils.deduplicate."""
+    ms = context.observing_run.measurement_sets[0]
+    spw1 = ms.get_spectral_windows()[0]
+    field_b = mock.MagicMock(id=0, valid_spws={spw1})
+    field_b.name = 'FieldB'
+    field_b.source = mock.MagicMock()
+    field_a = mock.MagicMock(id=1, valid_spws={spw1})
+    field_a.name = 'FieldA'
+    field_a.source = mock.MagicMock()
+    ms.get_fields.return_value = [field_b, field_a]
+
+    inputs = h_mst.MstransformInputs(context=context, vis='synthetic.ms')
+    assert inputs.field == 'FieldB,FieldA'
+
+
 def test_base_mstransform_expand_task_args_per_spw(context):
     """Test task arguments expansion when per_spw is enabled."""
     inputs = h_mst.MstransformInputs(

@@ -17,6 +17,7 @@ import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.sessionutils as sessionutils
 import pipeline.infrastructure.tablereader as tablereader
+import pipeline.infrastructure.utils as utils
 import pipeline.infrastructure.vdp as vdp
 from pipeline.domain import DataType
 from pipeline.infrastructure import casa_tasks, exceptions, mpihelpers, task_registry
@@ -65,8 +66,8 @@ class MstransformInputs(vdp.StandardInputs):
                     LOG.info('Truncated observation detected (missing spws): removing Field %s', last_field.id)
                     fields.remove(last_field)
 
-        unique_field_names = {f.name for f in fields}
-        field_ids = {f.id for f in fields}
+        unique_field_names = utils.deduplicate(f.name for f in fields)
+        field_ids = utils.deduplicate(f.id for f in fields)
 
         if len(unique_field_names) == len(field_ids):
             return ','.join(unique_field_names)
