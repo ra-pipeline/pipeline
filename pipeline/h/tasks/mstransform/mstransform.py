@@ -48,80 +48,57 @@ class MstransformInputs(vdp.StandardInputs):
     chanbin = vdp.VisDependentProperty(default=1)
     timebin = vdp.VisDependentProperty(default='0s')
     datacolumn = vdp.VisDependentProperty(default='')
+    intent = vdp.VisDependentProperty(default='TARGET')
 
-    # By default find all the fields with TARGET intent
     @vdp.VisDependentProperty
-    def field(self):
-
-        # Find fields in the current ms that have been observed
-        # with the desired intent
+    def field(self) -> str:
+        """Select fields matching intent, filtering truncated final scans."""
         fields = self.ms.get_fields(intent=self.intent)
-
-        # When an observation is terminated the final scan can be a TARGET scan but may
-        # not contain any TARGET data for the science spectral windows, e.g. there is square
-        # law detector data but nothing else. The following code removes fields that do not contain
-        # data for the requested spectral windows - the science spectral windows by default.
 
         if fields:
             fields_by_id = sorted(fields, key=operator.attrgetter('id'))
             last_field = fields_by_id[-1]
 
-            # While we're here, remove any fields that are not linked with a source. This should
-            # not occur since the CAS-9499 tablereader bug was fixed, but check anyway.
             if getattr(last_field, 'source', None) is None:
                 fields.remove(last_field)
-                LOG.info('Truncated observation detected (no source for field): '
-                         'removing Field {!s}'.format(last_field.id))
+                LOG.info('Truncated observation detected (no source for field): removing Field %s', last_field.id)
             else:
-                # .. and then any fields that do not contain the
-                # requested spectral windows. This should prevent
-                # aborted scans from being split into the TARGET
-                # measurement set.
                 requested_spws = set(self.ms.get_spectral_windows(self.spw))
                 if last_field.valid_spws.isdisjoint(requested_spws):
-                    LOG.info('Truncated observation detected (missing spws): '
-                             'removing Field {!s}'.format(last_field.id))
+                    LOG.info('Truncated observation detected (missing spws): removing Field %s', last_field.id)
                     fields.remove(last_field)
 
-        unique_field_names = utils.deduplicate((f.name for f in fields))
-        field_ids = utils.deduplicate((f.id for f in fields))
+        unique_field_names = utils.deduplicate(f.name for f in fields)
+        field_ids = utils.deduplicate(f.id for f in fields)
 
-        # Fields with different intents may have the same name. Check for this
-        # and return the ids rather than the names if necessary to resolve any
-        # ambiguities
         if len(unique_field_names) == len(field_ids):
             return ','.join(unique_field_names)
+        return ','.join(str(i) for i in field_ids)
+
+    def _filter_science_spws(self, task_arg: str | None = None) -> str:
+        """Return comma-separated science SPW IDs matching self.intent."""
+        if task_arg is None:
+            science_spws = self.ms.get_spectral_windows(science_windows_only=True)
         else:
-            return ','.join([str(i) for i in field_ids])
+            science_spws = self.ms.get_spectral_windows(task_arg=task_arg, science_windows_only=True)
 
-    # Select TARGET data by default
-    intent = vdp.VisDependentProperty(default='TARGET')
+        if self.intent and self.intent != '*':
+            target_intents = {i.strip() for i in self.intent.split(',') if i.strip()}
+            filtered_spws = [s for s in science_spws if s.intents.intersection(target_intents)]
+        else:
+            filtered_spws = list(science_spws)
 
-    # Find all the spws with TARGET intent. These may be a subset of the
-    # science spws which include calibration spws.
+        return ','.join(str(s.id) for s in filtered_spws)
+
     @vdp.VisDependentProperty
-    def spw(self):
-        science_target_intents = set(self.intent.split(','))
-        science_target_spws = []
-
-        science_spws = [spw for spw in self.ms.get_spectral_windows(science_windows_only=True)]
-        for spw in science_spws:
-            if spw.intents.intersection(science_target_intents):
-                science_target_spws.append(spw)
-
-        return ','.join([str(spw.id) for spw in science_target_spws])
+    def spw(self) -> str:
+        """Select science spectral windows matching intent."""
+        return self._filter_science_spws()
 
     @spw.convert
-    def spw(self, value):
-        science_target_intents = set(self.intent.split(','))
-        science_target_spws = []
-
-        science_spws = [spw for spw in self.ms.get_spectral_windows(task_arg=value, science_windows_only=True)]
-        for spw in science_spws:
-            if spw.intents.intersection(science_target_intents):
-                science_target_spws.append(spw)
-
-        return ','.join([str(spw.id) for spw in science_target_spws])
+    def spw(self, value: str) -> str:
+        """Filter user-supplied spectral windows to science windows matching intent."""
+        return self._filter_science_spws(task_arg=value)
 
     outframe = vdp.VisDependentProperty(default='')
     regridms = vdp.VisDependentProperty(default=None)

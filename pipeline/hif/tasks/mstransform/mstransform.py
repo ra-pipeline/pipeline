@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import operator
 import os
 from typing import TYPE_CHECKING, Any
 
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.callibrary as callibrary
-import pipeline.infrastructure.sessionutils as sessionutils
 import pipeline.infrastructure.vdp as vdp
 from pipeline.domain import DataType
 from pipeline.h.tasks.mstransform import mstransform
@@ -112,89 +110,31 @@ class MstransformInputs(mstransform.MstransformInputs):
         else:
             return True
 
-    # By default find all the fields with TARGET intent
-    @vdp.VisDependentProperty
-    def field(self):
-
-        # Find fields in the current ms that have been observed
-        # with the desired intent
-        fields = self.ms.get_fields(intent=self.intent)
-
-        # When an observation is terminated the final scan can be a TARGET scan but may
-        # not contain any TARGET data for the science spectral windows, e.g. there is square
-        # law detector data but nothing else. The following code removes fields that do not contain
-        # data for the requested spectral windows - the science spectral windows by default.
-
-        if fields:
-            fields_by_id = sorted(fields, key=operator.attrgetter('id'))
-            last_field = fields_by_id[-1]
-
-            # While we're here, remove any fields that are not linked with a source. This should
-            # not occur since the CAS-9499 tablereader bug was fixed, but check anyway.
-            if getattr(last_field, 'source', None) is None:
-                fields.remove(last_field)
-                LOG.info('Truncated observation detected (no source for field): '
-                         'removing Field {!s}'.format(last_field.id))
-            else:
-                # .. and then any fields that do not contain the
-                # requested spectral windows. This should prevent
-                # aborted scans from being split into the TARGET
-                # measurement set.
-                requested_spws = set(self.ms.get_spectral_windows(self.spw))
-                if last_field.valid_spws.isdisjoint(requested_spws):
-                    LOG.info('Truncated observation detected (missing spws): '
-                             'removing Field {!s}'.format(last_field.id))
-                    fields.remove(last_field)
-
-        unique_field_names = {f.name for f in fields}
-        field_ids = {f.id for f in fields}
-
-        # Fields with different intents may have the same name. Check for this
-        # and return the ids rather than the names if necessary to resolve any
-        # ambiguities
-        if len(unique_field_names) == len(field_ids):
-            return ','.join(unique_field_names)
-        else:
-            return ','.join([str(i) for i in field_ids])
-
-    # Select TARGET data by default
-    intent = vdp.VisDependentProperty(default='TARGET')
-
-    # Find all the spws with TARGET intent. These may be a subset of the
-    # science spws which include calibration spws.
-    @vdp.VisDependentProperty
-    def spw(self):
-        science_target_intents = set(self.intent.split(','))
-        science_target_spws = []
-
-        science_spws = [spw for spw in self.ms.get_spectral_windows(science_windows_only=True)]
-        for spw in science_spws:
-            if spw.intents.intersection(science_target_intents):
-                science_target_spws.append(spw)
-
-        return ','.join([str(spw.id) for spw in science_target_spws])
-
-    @spw.convert
-    def spw(self, value):
-        science_target_intents = set(self.intent.split(','))
-        science_target_spws = []
-
-        science_spws = [spw for spw in self.ms.get_spectral_windows(task_arg=value, science_windows_only=True)]
-        for spw in science_spws:
-            if spw.intents.intersection(science_target_intents):
-                science_target_spws.append(spw)
-
-        return ','.join([str(spw.id) for spw in science_target_spws])
-
-    chanbin = vdp.VisDependentProperty(default=1)
-    timebin = vdp.VisDependentProperty(default='0s')
-    per_spw = vdp.VisDependentProperty(default=False)
-
-    parallel = sessionutils.parallel_inputs_impl(default=False)
-
     # docstring and type hints: supplements hif_mstransform
-    def __init__(self, context, output_dir=None, vis=None, input_data_type=None, datacolumn=None, all_eph_obj=None, outputvis=None, output_data_type=None,
-                 outframe=None, regridms=None, field=None, intent=None, spw=None, chanbin=None, timebin=None, per_spw=None, parallel=None):
+    def __init__(
+        self,
+        context,
+        output_dir=None,
+        vis=None,
+        input_data_type=None,
+        datacolumn=None,
+        all_eph_obj=None,
+        outputvis=None,
+        output_data_type=None,
+        outframe=None,
+        regridms=None,
+        field=None,
+        intent=None,
+        spw=None,
+        chanbin=None,
+        timebin=None,
+        per_spw=None,
+        parallel=None,
+        mode=None,
+        start=None,
+        width=None,
+        nchan=None,
+    ):
         """Initialize Inputs.
 
         Args:
@@ -257,6 +197,14 @@ class MstransformInputs(mstransform.MstransformInputs):
 
                 Default: ``None`` (equivalent to ``False``)
 
+            mode: Mode for regridding ('channel', 'frequency', 'velocity').
+
+            start: Start channel/frequency/velocity for regridding.
+
+            width: Width of output channel for regridding.
+
+            nchan: Number of output channels for regridding.
+
         """
         super().__init__(
             context,
@@ -271,6 +219,10 @@ class MstransformInputs(mstransform.MstransformInputs):
             timebin=timebin,
             outframe=outframe,
             regridms=regridms,
+            mode=mode,
+            start=start,
+            width=width,
+            nchan=nchan,
             per_spw=per_spw,
             parallel=parallel,
         )
