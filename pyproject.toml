@@ -372,12 +372,18 @@ python = ">=3.13.18,<3.14"
 
 [tool.pixi.feature.casa674.pypi-dependencies]
 casashell = "==6.7.4.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
 
 [tool.pixi.feature.casa676.pypi-dependencies]
 casashell = "==6.7.6.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
 
 [tool.pixi.feature.casa677.pypi-dependencies]
 casashell = "==6.7.7.*"
+six = "*" # casatasks 6.7.x imports six without declaring it
+
+[tool.pixi.feature.casa680.pypi-dependencies]
+casashell = "==6.8.0.*"
 
 # Docs build extras
 [tool.pixi.feature.docs.dependencies]
@@ -404,9 +410,11 @@ update-references = "python scripts/update_references.py"
 [tool.pixi.environments]
 # default + docs share a solve-group so the docs build always uses the same locked deps as the default runtime
 default = { features = ["casa674", "py312"], solve-group = "casa674-py312" }
-docs = { features = ["docs"], solve-group = "casa674-py312" }
+docs = { features = ["casa674", "docs"], solve-group = "casa674-py312" }
 casa674-py312 = ["casa674", "py312"]
 casa676-py312 = ["casa676", "py312"]
 casa676-py313 = ["casa676", "py313"]
 casa677-py312 = ["casa677", "py312"]
 casa677-py313 = ["casa677", "py313"]
+casa680-py312 = ["casa680", "py312"]
+casa680-py313 = ["casa680", "py313"]
