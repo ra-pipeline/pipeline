@@ -3347,7 +3347,6 @@ class SelfcalHeuristics:
                     LOG.info('Continuing with solint: ' + solint)
                 # we don't want to re-run tclean and gaincal if we're trying to fallback to combinespw
                 if not repeat_solint:
-                    do_fallback_calonly = splan['applycal_mode'][iteration] == 'calonly'
                     os.system('rm -rf ' + sani_target + '_' + band + '_' + solint + '_' + str(iteration) + '*')
                     ##
                     # make images using the appropriate tclean heuristics for each telescope
@@ -3991,11 +3990,11 @@ class SelfcalHeuristics:
                             if mosaic_reason[fid] != '':
                                 mosaic_reason[fid] = mosaic_reason[fid] + '; '
                             mosaic_reason[fid] = mosaic_reason[fid] + 'Beam change beyond ' + str(delta_beam_thresh)
-                        if post_RMS / RMS > 1.05 and splan['solint_snr'][solint] <= 5:
+                        if post_mosaic_RMS[fid] / mosaic_RMS[fid] > 1.05 and splan[fid]['solint_snr_per_field'][solint] <= 5:
                             if mosaic_reason[fid] != '':
                                 mosaic_reason[fid] = mosaic_reason[fid] + '; '
                             mosaic_reason[fid] = mosaic_reason[fid] + 'RMS increase beyond 5%'
-                        if post_RMS_NF / RMS_NF > 1.05 and splan['solint_snr'][solint] <= 5:
+                        if post_mosaic_RMS_NF[fid] / mosaic_RMS_NF[fid] > 1.05 and splan[fid]['solint_snr_per_field'][solint] <= 5:
                             if mosaic_reason[fid] != '':
                                 mosaic_reason[fid] = mosaic_reason[fid] + '; '
                             mosaic_reason[fid] = mosaic_reason[fid] + 'NF RMS increase beyond 5%'
