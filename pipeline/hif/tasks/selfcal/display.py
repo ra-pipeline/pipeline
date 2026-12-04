@@ -4,12 +4,11 @@ import traceback
 
 import matplotlib.pyplot as plt
 import numpy as np
-from casaplotms import plotms
 
 import pipeline.infrastructure.logging as logging
 from pipeline.h.tasks.common.displays import sky
 from pipeline.hif.heuristics.auto_selfcal.selfcal_helpers import unflag_failed_antennas
-from pipeline.infrastructure import casa_tools, filenamer
+from pipeline.infrastructure import casa_tasks, casa_tools, filenamer
 from pipeline.infrastructure.displays.plotstyle import matplotlibrc_formal
 from pipeline.infrastructure.mpihelpers import TaskQueue
 from pipeline.infrastructure.renderer import logger
@@ -334,18 +333,48 @@ class SelfcalSummary:
             LOG.info(f'plotfile already exists: {figname}; skip plotting')
         else:
             title = os.path.basename(caltb_loc).replace('Target_', '')
-            plotms(gridrows=2, gridcols=1, plotindex=0, rowindex=0, vis=caltb_loc, xaxis=xaxis, yaxis=yaxis,
-                      showgui=False, xselfscale=True, antenna=ant, plotrange=plotrange,
-                      customflaggedsymbol=True, plotfile=figname,
-                      title=f'{title} {ant}', xlabel=' ',
-                      overwrite=True, clearplots=True,
-                      titlefont=10, xaxisfont=10, yaxisfont=10)
-            plotms(gridrows=2, gridcols=1, rowindex=1, plotindex=1, vis=caltb_loc, xaxis=xaxis, yaxis='SNR',
-                      showgui=False, xselfscale=True, antenna=ant,
-                      customflaggedsymbol=True, plotfile=figname,
-                      title=' ',
-                      overwrite=True, clearplots=False,
-                      titlefont=10, xaxisfont=10, yaxisfont=10)
+            casa_tasks.plotms(
+                gridrows=2,
+                gridcols=1,
+                plotindex=0,
+                rowindex=0,
+                vis=caltb_loc,
+                xaxis=xaxis,
+                yaxis=yaxis,
+                showgui=False,
+                xselfscale=True,
+                antenna=ant,
+                plotrange=plotrange,
+                customflaggedsymbol=True,
+                plotfile=figname,
+                title=f'{title} {ant}',
+                xlabel=' ',
+                overwrite=True,
+                clearplots=True,
+                titlefont=10,
+                xaxisfont=10,
+                yaxisfont=10,
+            ).execute()
+            casa_tasks.plotms(
+                gridrows=2,
+                gridcols=1,
+                rowindex=1,
+                plotindex=1,
+                vis=caltb_loc,
+                xaxis=xaxis,
+                yaxis='SNR',
+                showgui=False,
+                xselfscale=True,
+                antenna=ant,
+                customflaggedsymbol=True,
+                plotfile=figname,
+                title=' ',
+                overwrite=True,
+                clearplots=False,
+                titlefont=10,
+                xaxisfont=10,
+                yaxisfont=10,
+            ).execute()
             logger.Plot.create_thumbnail(figname)
         return
 
