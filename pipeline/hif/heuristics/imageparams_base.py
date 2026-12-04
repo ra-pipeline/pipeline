@@ -1615,9 +1615,12 @@ class ImageParamsHeuristics:
                 'min_freq_spwid': min_freq_spwid, 'max_freq_spwid': max_freq_spwid}
 
     def get_fractional_bandwidth(self, spwspec):
+        """Return fractional bandwidth across the native MS SPW(s) in ``spwspec``.
 
-        """Returns fractional bandwidth for selected spectral windows"""
-
+        Unlike :meth:`fractional_bw`, which computes the fractional bandwidth of a
+        specific imaged cube grid, this uses raw SPW frequency limits from the
+        reference MS (e.g., for continuum ``nterms`` heuristics).
+        """
         freq_limits = self.get_min_max_freq(spwspec)
         return 2.0 * (freq_limits['abs_max_freq'] - freq_limits['abs_min_freq']) / \
                (freq_limits['abs_min_freq'] + freq_limits['abs_max_freq'])
@@ -2879,7 +2882,12 @@ class ImageParamsHeuristics:
         width: str | dict[str, Any] | None,
         nchan: int | None,
     ) -> float | None:
-        """Calculate the fractional bandwidth of a spectral cube.
+        """Calculate the fractional bandwidth of an imaged spectral cube grid.
+
+        Unlike :meth:`get_fractional_bandwidth`, which spans full native MS SPW(s)
+        for continuum ``nterms`` selection, this reflects the actual cube image
+        frequency range (accounting for multi-EB intersections, skipped edge
+        channels, and user overrides) as needed by ``tclean(..., fracbw=...)``.
 
         Args:
             start: Frequency of the first channel center.
