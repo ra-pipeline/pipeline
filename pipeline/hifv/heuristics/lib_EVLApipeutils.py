@@ -932,19 +932,26 @@ def get_vla_baseband_spw_groups(ms: object, spw: str = '') -> list[list[int]]:
     return filtered_groups
 
 
-def _get_unflagged_counts_by_spw(caltable: str | None) -> dict[int, int]:
-    """Count unflagged calibration solutions per SPW in a CASA caltable."""
+def _get_unflagged_counts_by_spw(caltable: str | None) -> dict[int, tuple[int, int]]:
+    """Count unflagged antennas and calibration solutions per SPW in a CASA caltable."""
     if not caltable or not os.path.isfile(os.path.join(caltable, 'table.dat')):
         return {}
 
-    counts: dict[int, int] = {}
+    counts: dict[int, tuple[int, int]] = {}
     with casa_tools.TableReader(caltable) as mytb:
         spw_ids = mytb.getcol('SPECTRAL_WINDOW_ID')
         flags = mytb.getcol('FLAG')
+        ant_ids = mytb.getcol('ANTENNA1') if 'ANTENNA1' in mytb.colnames() else None
 
     unflagged_per_row = numpy.sum(~flags, axis=(0, 1))
     for spwid in numpy.unique(spw_ids):
-        counts[int(spwid)] = int(numpy.sum(unflagged_per_row[spw_ids == spwid]))
+        mask = spw_ids == spwid
+        total_unflagged = int(numpy.sum(unflagged_per_row[mask]))
+        if ant_ids is not None:
+            n_antennas = int(len(numpy.unique(ant_ids[mask & (unflagged_per_row > 0)])))
+        else:
+            n_antennas = total_unflagged
+        counts[int(spwid)] = (n_antennas, total_unflagged)
     return counts
 
 
@@ -953,9 +960,9 @@ def get_vla_baseband_spwmap(ms: object, spw: str = '', caltable: str | None = No
 
     By default, each baseband maps to its lowest SPW ID (matching CASA ``combine='spw'``
     output). When ``caltable`` is provided and exists on disk, each baseband maps to
-    the SPW with the highest number of unflagged solutions (breaking ties by lowest
+    the SPW with the most unflagged antennas and solutions (breaking ties by lowest
     SPW ID) so per-SPW initial phase tables can be applied across a baseband without
-    introducing inter-SPW phase offsets or losing timestamps to a flagged SPW.
+    introducing inter-SPW phase offsets or losing antennas/timestamps to a flagged SPW.
 
     Args:
         ms: MeasurementSet domain object.
@@ -976,7 +983,7 @@ def get_vla_baseband_spwmap(ms: object, spw: str = '', caltable: str | None = No
 
     for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
         if unflagged_counts:
-            ref_spw = max(bb_spws, key=lambda sid: (unflagged_counts.get(sid, 0), -sid))
+            ref_spw = max(bb_spws, key=lambda sid: (*unflagged_counts.get(sid, (0, 0)), -sid))
         else:
             ref_spw = bb_spws[0]
         for spwid in bb_spws:
@@ -1005,7 +1012,7 @@ def build_gaintable_spwmap(
     if not ktypecaltable or ktypecaltable not in gaintables:
         return []
 
-    k_spwmap = get_vla_baseband_spwmap(ms, spw=spw)
+    k_spwmap = get_vla_baseband_spwmap(ms, spw=spw, caltable=ktypecaltable)
     if not k_spwmap:
         return []
 

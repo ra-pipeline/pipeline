@@ -7,15 +7,7 @@ import pipeline.hif.heuristics.findrefant as findrefant
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.vdp as vdp
-from pipeline.hifv.heuristics import (
-    build_gaintable_spwmap,
-    do_bandpass,
-    getBCalStatistics,
-    getCalFlaggedSoln,
-    run_ktype_delaycal,
-    uvrange,
-    weakbp,
-)
+from pipeline.hifv.heuristics import do_bandpass, getBCalStatistics, getCalFlaggedSoln, uvrange, weakbp
 from pipeline.hifv.heuristics.lib_EVLApipeutils import vla_minbaselineforcal
 from pipeline.infrastructure import casa_tasks, task_registry, utils
 
@@ -627,7 +619,7 @@ class testBPdcals(basetask.StandardTaskTemplate):
 
     def _do_ktype_delaycal(self, caltable: str = None, addcaltable: str = None,
                            RefAntOutput: list[str] = None, spw: str = '') -> bool:
-        """Perform a K-Type delay calibration with CASA task gaincal
+        """Perform a K-Type delay calibration with CASA task gaincal.
 
         Args:
             caltable(str): Name of the caltable to be created
@@ -639,30 +631,55 @@ class testBPdcals(basetask.StandardTaskTemplate):
             Boolean
 
         """
-
         m = self.inputs.context.observing_run.get_ms(self.inputs.vis)
         delay_field_select_string = self.inputs.context.evla['msinfo'][m.name].delay_field_select_string
         delay_scan_select_string = self.inputs.context.evla['msinfo'][m.name].delay_scan_select_string
+        minBL_for_cal = vla_minbaselineforcal()
 
         GainTables = sorted(self.inputs.context.callibrary.active.get_caltable())
 
         if os.path.exists(addcaltable):
             GainTables.append(addcaltable)
 
-        return run_ktype_delaycal(
-            vis=self.inputs.vis,
-            caltable=caltable,
-            ms=m,
-            delay_field_select_string=delay_field_select_string,
-            delay_scan_select_string=delay_scan_select_string,
-            refant=','.join(RefAntOutput),
-            gaintables=GainTables,
-            setjy_results=self.setjy_results,
-            executor=self._executor,
-            spw=spw,
-            parang=self.parang,
-            gtypecaltable=addcaltable,
-        )
+        delaycal_task_args = {'vis': self.inputs.vis,
+                              'caltable': caltable,
+                              'field': '',
+                              'spw': spw,
+                              'intent': '',
+                              'selectdata': True,
+                              'uvrange': '',
+                              'scan': delay_scan_select_string,
+                              'solint': 'inf',
+                              'combine': 'scan',
+                              'preavg': -1.0,
+                              'refant': ','.join(RefAntOutput),
+                              'minblperant': minBL_for_cal,
+                              'minsnr': 3.0,
+                              'solnorm': False,
+                              'gaintype': 'K',
+                              'smodel': [],
+                              'calmode': 'p',
+                              'append': False,
+                              'docallib': False,
+                              'gaintable': GainTables,
+                              'gainfield': [''],
+                              'interp': [''],
+                              'spwmap': [],
+                              'parang': self.parang}
+
+        for fieldidstring in delay_field_select_string.split(','):
+            fieldid = int(fieldidstring)
+            uvrangestring = uvrange(self.setjy_results, fieldid)
+            delaycal_task_args['field'] = fieldidstring
+            delaycal_task_args['uvrange'] = uvrangestring
+            if os.path.exists(caltable):
+                delaycal_task_args['append'] = True
+
+            job = casa_tasks.gaincal(**delaycal_task_args)
+
+            self._executor.execute(job)
+
+        return True
 
     def _check_flagSolns(self, flaggedSolnResult: dict, RefAntOutput: list[str] = None) -> tuple[float, list[str]]:
         """Change reference antenna list based on a critical fraction of flagged solutions (defined in the domain ms object).
@@ -724,9 +741,8 @@ class testBPdcals(basetask.StandardTaskTemplate):
 
         GainTables = sorted(self.inputs.context.callibrary.active.get_caltable())
 
-        if addcaltable and os.path.exists(addcaltable):
+        if os.path.exists(addcaltable):
             GainTables.append(addcaltable)
-        spwmap = build_gaintable_spwmap(m, GainTables, addcaltable, spw=','.join(spwlist))
 
         bpdgains_task_args = {'vis': self.inputs.vis,
                               'caltable': caltable,
@@ -751,7 +767,7 @@ class testBPdcals(basetask.StandardTaskTemplate):
                               'gaintable': GainTables,
                               'gainfield': [''],
                               'interp': [''],
-                              'spwmap': spwmap,
+                              'spwmap': [],
                               'parang': self.parang}
 
         testgainscanslist = list(map(int, testgainscans.split(',')))
@@ -822,7 +838,7 @@ class testBPdcals(basetask.StandardTaskTemplate):
         testgainscans = self.inputs.context.evla['msinfo'][m.name].testgainscans
 
         AllCalTables = sorted(self.inputs.context.callibrary.active.get_caltable())
-        if ktypecaltable and os.path.exists(ktypecaltable):
+        if os.path.exists(ktypecaltable):
             AllCalTables.append(ktypecaltable)
         if os.path.exists(bpdgain_touse):
             AllCalTables.append(bpdgain_touse)
@@ -830,7 +846,6 @@ class testBPdcals(basetask.StandardTaskTemplate):
             AllCalTables.append(bpcaltable)
 
         ntables = len(AllCalTables)
-        spwmap = build_gaintable_spwmap(m, AllCalTables, ktypecaltable, spw=spw)
 
         applycal_task_args = {'vis': self.inputs.vis,
                               'field': '',
@@ -842,7 +857,7 @@ class testBPdcals(basetask.StandardTaskTemplate):
                               'gaintable': AllCalTables,
                               'gainfield': [''],
                               'interp': interp,
-                              'spwmap': spwmap,
+                              'spwmap': [],
                               'calwt': [False]*ntables,
                               'parang': self.parang,
                               'applymode': 'calflagstrict',
