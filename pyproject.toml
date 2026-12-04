@@ -410,7 +410,7 @@ update-references = "python scripts/update_references.py"
 [tool.pixi.environments]
 # default + docs share a solve-group so the docs build always uses the same locked deps as the default runtime
 default = { features = ["casa674", "py312"], solve-group = "casa674-py312" }
-docs = { features = ["docs"], solve-group = "casa674-py312" }
+docs = { features = ["casa674", "docs"], solve-group = "casa674-py312" }
 casa674-py312 = ["casa674", "py312"]
 casa676-py312 = ["casa676", "py312"]
 casa676-py313 = ["casa676", "py313"]
