@@ -1755,7 +1755,7 @@ class T2_4MDetailsRenderer:
                 LOG.warning('Don\'t know how to group %s renderer', task.__name__)
 
     @classmethod
-    def render_result(cls, renderer, context, result, root=''):                
+    def render_result(cls, renderer: Any, context: Context, result: Any, root: str = '') -> None:
         # details pages do not need to be updated once written unless the
         # renderer specifies that an update is required
         path = cls.get_path(context, result, root)
@@ -1792,14 +1792,13 @@ class T2_4MDetailsRenderer:
                 )
                 eventbus.send_message(event)
             except:
+                event = eventbus.WebLogStageRenderingAbnormalExitEvent(
+                    context_name=context.name, stage_number=result.stage_number
+                )
+                eventbus.send_message(event)
                 LOG.warning('Template generation failed for %s', cls.__name__)
                 LOG.debug(mako.exceptions.text_error_template().render())
                 fileobj.write(mako.exceptions.html_error_template().render().decode(sys.stdout.encoding))
-
-                event = eventbus.WebLogStageRenderingAbnormalExitEvent(
-                    context_name=context.name, stage_number=result.stage_number
-                    )
-                eventbus.send_message(event)
 
 
 def wrap_in_resultslist(task_result):
@@ -1957,32 +1956,34 @@ class WebLogGenerator:
         shutil.copytree(src, dst, symlinks=False, ignore=ignore_fn)
 
     @staticmethod
-    def render(context):
-        # copy CSS, javascript etc. to weblog directory
-        WebLogGenerator.copy_resources(context)
-
-        # We could seriously optimise the rendering process by only unpickling
-        # those objects that we need to render.  
-        LOG.todo('Add results argument to renderer interfaces!')
+    def render(context: Context) -> None:
+        """Render weblog pages and record failures without changing exception propagation."""
         proxies = context.results
-
+        source = 'generator: resource copying'
         try:
-            # unpickle the results objects ready for rendering
-            context.results = [proxy.read() for proxy in context.results]
+            WebLogGenerator.copy_resources(context)
+
+            source = 'generator: result loading'
+            context.results = [proxy.read() for proxy in proxies]
 
             for renderer in WebLogGenerator.renderers:
+                source = f'renderer: {renderer.__name__}'
                 try:
-                    LOG.trace('%s rendering...' % renderer.__name__)
+                    LOG.trace('%s rendering...', renderer.__name__)
                     renderer.render(context)
                 except Exception as e:
-                    LOG.exception('Error generating weblog: %s', e)
+                    eventbus.send_message(eventbus.WebLogRenderingAbnormalExitEvent(context.name, source))
+                    LOG.exception('Error generating weblog (%s): %s', source, e)
 
-            # create symlink to t1-1.html
+            source = 'generator: index creation'
             link_relsrc = T1_1Renderer.output_file
             link_abssrc = os.path.join(context.report_dir, link_relsrc)
             link_dst = os.path.join(context.report_dir, 'index.html')
             if os.path.exists(link_abssrc) and not os.path.exists(link_dst):
                 os.symlink(link_relsrc, link_dst)
+        except Exception:
+            eventbus.send_message(eventbus.WebLogRenderingAbnormalExitEvent(context.name, source))
+            raise
         finally:
             context.results = proxies
 

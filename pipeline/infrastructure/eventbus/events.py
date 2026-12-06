@@ -7,6 +7,7 @@ the event topic. The class may also define additional attributes identifying
 and/or describing the event. These extra metadata can be interpreted by the
 event listeners downstream.
 """
+from __future__ import annotations
 
 
 class Event:
@@ -128,6 +129,17 @@ class WebLogRenderingCompleteEvent(WebLogLifecycleEvent):
 
     def __init__(self, context_name):
         super().__init__(context_name, 'complete')
+
+
+class WebLogRenderingAbnormalExitEvent(WebLogLifecycleEvent):
+    """Emitted when a renderer or weblog generator operation fails."""
+
+    topic = 'lifecycle.weblog.rendering.aborted'
+
+    def __init__(self, context_name: str, source: str) -> None:
+        """Identify the context and renderer or generator operation that failed."""
+        super().__init__(context_name, 'abnormal exit')
+        self.source = source
 
 
 class WebLogStageLifecycleEvent(WebLogLifecycleEvent):
