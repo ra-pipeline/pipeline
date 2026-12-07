@@ -64,7 +64,8 @@ def init_at(at: atmosphere, humidity: float = 20.0,
                       altitude=myqa.quantity(altitude, 'm'),
                       pressure=myqa.quantity(pressure, 'mbar'),
                       atmType=atmtype)
-    fwidth = nchan * resolution
+    # PIPE-3329: Use (nchan - 0.5) * resolution so ceil(fwidth / resolution) in CASA atmosphere stays exact.
+    fwidth = (nchan - 0.5 if nchan > 1 else 0.5) * resolution
     at.initSpectralWindow(nbands=1,
                           fCenter=myqa.quantity(fcenter, 'GHz'),
                           fWidth=myqa.quantity(fwidth, 'GHz'),
@@ -113,7 +114,8 @@ def init_spw(at: atmosphere, fcenter: float = 100.0, nchan: float = 4096, resolu
         resolution: Resolution of spectral window (unit: GHz).
     """
     myqa = casa_tools.quanta
-    fwidth = nchan * resolution
+    # PIPE-3329: Use (nchan - 0.5) * resolution so ceil(fwidth / resolution) in CASA atmosphere stays exact.
+    fwidth = (nchan - 0.5 if nchan > 1 else 0.5) * resolution
     at.initSpectralWindow(nbands=1,
                           fCenter=myqa.quantity(fcenter, 'GHz'),
                           fWidth=myqa.quantity(fwidth, 'GHz'),

@@ -9,7 +9,7 @@ import numpy as np
 
 from pipeline.infrastructure import casa_tools
 
-from .atmutil import init_at, calc_airmass, calc_transmission
+from .atmutil import init_at, init_atm, init_spw, calc_airmass, calc_transmission
 from .atmutil import get_dry_opacity, get_wet_opacity
 from .atmutil import _test
 from .atmutil import get_spw_spec, get_median_elevation, get_transmission
@@ -88,6 +88,27 @@ def test_init_at(in_param: dict):
     assert np.allclose(nchan, in_atmparam['nchan'])
     assert np.allclose(resolution, in_atmparam['resolution'])
     assert np.allclose(fcenter,  in_atmparam['fcenter'])
+
+
+@pytest.mark.parametrize(
+    'fcenter, nchan, resolution',
+    [
+        (100.0, 1, 0.001),
+        (651.0, 480, 2.0 / 479),
+        (651.0, 960, 2.0 / 959),
+        (92.0, 1000, 8.0 / 999),
+        (100.95, 4080, -0.000488281),
+    ],
+)
+def test_init_spw_exact_nchan(fcenter: float, nchan: int, resolution: float) -> None:
+    """Verify init_spw and init_at preserve the requested channel count."""
+    myat = casa_tools.atmosphere
+    init_atm(myat)
+    init_spw(myat, fcenter=fcenter, nchan=nchan, resolution=resolution)
+    assert myat.getNumChan(0) == nchan
+
+    init_at(myat, fcenter=fcenter, nchan=nchan, resolution=resolution)
+    assert myat.getNumChan(0) == nchan
 
 
 @pytest.mark.parametrize("elevation, expected_airmass",
