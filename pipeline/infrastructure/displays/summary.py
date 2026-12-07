@@ -1454,7 +1454,6 @@ class SpwIdVsFreqChart:
 
         # 3. Frequency vs. ATM transmission
         # PIPE-3294: limit number of data points to 4000 per LO tuning
-        max_nchan = 4000
         frequency_ranges = []
         if self.context.project_summary.telescope == "ALMA":
             # PIPE-3294: cover IF coverage only
@@ -1475,8 +1474,36 @@ class SpwIdVsFreqChart:
                 frequency_ranges.append([lo_freq - if_freqs[1], lo_freq - if_freqs[0]])
                 # USB
                 frequency_ranges.append([lo_freq + if_freqs[0], lo_freq + if_freqs[1]])
+
+            # merge overlapping frequency ranges
+            merged = []
+            for x in sorted(frequency_ranges, key=lambda v: v[0]):
+                for y in merged:
+                    if y[0] <= x[0] <= y[1] or y[0] <= x[1] <= y[1]:
+                        y[0] = min(y[0], x[0])
+                        y[1] = max(y[1], x[1])
+                        break
+                else:
+                    merged.append(x)
+            LOG.debug("frequency ranges: %s", frequency_ranges)
+            LOG.debug("merged frequency ranges: %s", merged)
+            frequency_ranges = merged
         else:
-            frequency_ranges.append([xmin, xmax])
+            max_nchan = 4000
+            for spwid_list in spw_groups:
+                xmin = np.inf
+                xmax = -np.inf
+                for spwid in spwid_list:
+                    fmin = float(spwdata.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                    fmax = fmin + float(spwdata.bandwidth.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                    xmin = min(xmin, fmin)
+                    xmax = max(xmax, fmax)
+                frequency_ranges.append([xmin, xmax])
+        frequency_range_total = sum([x[1] - x[0] for x in frequency_ranges])
+        if frequency_range_total > 16.0:
+            max_nchan = int(4000 * frequency_range_total / 16)
+        else:
+            max_nchan = 4000
         xmin_plot = xmin - (xmax - xmin) / 15.0
         xmax_plot = xmax + (xmax - xmin) / 15.0
         center_freq = []
@@ -1486,7 +1513,7 @@ class SpwIdVsFreqChart:
             fmin_plot = max(fmin, xmin_plot)
             fmax_plot = min(fmax, xmax_plot)
             fspan = fmax_plot - fmin_plot
-            nchan.append(max_nchan // len(frequency_ranges))
+            nchan.append(int(max_nchan // frequency_range_total * (fmax - fmin)))
             center_freq.append((fmin_plot + fmax_plot) / 2.0)
             resolution.append(fspan / (nchan[-1] - 1))
             LOG.info("'Spectral Window ID vs. Frequency' plots the atmospheric transmission with %d data points at %.3f kHz intervals." % (nchan[-1], resolution[-1]*1e6))

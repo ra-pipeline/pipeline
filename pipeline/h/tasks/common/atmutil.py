@@ -149,7 +149,8 @@ def calc_transmission(airmass: float, dry_opacity: float | NDArray,
     Returns:
         The atmospheric transmission.
     """
-    return np.exp(-airmass * (dry_opacity + wet_opacity))
+    return [np.exp(-airmass * (_dry + _wet))
+            for _dry, _wet in zip(dry_opacity, wet_opacity)]
 
 
 def get_dry_opacity(at: atmosphere) -> NDArray:
@@ -168,7 +169,7 @@ def get_dry_opacity(at: atmosphere) -> NDArray:
     for i in range(at.getNumSpectralWindows()):
         dry_opacity_result = at.getDryOpacitySpec(i)
         dry_opacity.append(np.asarray(dry_opacity_result[1]))
-    return np.array(dry_opacity)
+    return dry_opacity
 
 
 def get_wet_opacity(at: atmosphere) -> NDArray:
@@ -187,7 +188,7 @@ def get_wet_opacity(at: atmosphere) -> NDArray:
     for i in range(at.getNumSpectralWindows()):
         wet_opacity_result = at.getWetOpacitySpec(i)
         wet_opacity.append(np.asarray(wet_opacity_result[1]['value']))
-    return np.array(wet_opacity)
+    return wet_opacity
 
 
 def _test(pwv: float = 1.0, elevation: float = 45.0) -> NDArray:
