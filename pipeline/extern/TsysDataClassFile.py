@@ -160,6 +160,7 @@ def ATMtrans(msfile, scans, spws, ifld=None):
             # Gather frequency information into the form we'll need to make the model.
             # For Bands 9 and 10, the spectral window also has atmospheric contributions from the
             # image sideband which we must also calculate.
+            # PIPE-3329: Use (numchan - 0.5) * chansep so ceil(fWidth / fResolution) in CASA atmosphere stays exact.
             if band in [9, 10]:
                 nbands = 2
                 freqs_SB, chansep_SB, center_SB, width_SB = getImageSBFreqs(
@@ -168,12 +169,12 @@ def ATMtrans(msfile, scans, spws, ifld=None):
                 fCenter = myqa.quantity([reffreq, center_SB], "GHz")
                 chansep = (freqs[-1] - freqs[0]) / (numchan - 1)
                 fResolution = myqa.quantity([chansep, -chansep], "GHz")
-                fWidth = myqa.quantity([numchan * chansep, numchan * -chansep], "GHz")
+                fWidth = myqa.quantity([(numchan - 0.5) * chansep, (numchan - 0.5) * -chansep], "GHz")
             else:
                 fCenter = myqa.quantity(reffreq, "GHz")
                 chansep = (freqs[-1] - freqs[0]) / (numchan - 1)
                 fResolution = myqa.quantity(chansep, "GHz")
-                fWidth = myqa.quantity(numchan * chansep, "GHz")
+                fWidth = myqa.quantity((numchan - 0.5) * chansep, "GHz")
 
             # Setup the CASA atmosphere tool and generate the model.
             # Note this is more or less from inside Todd's aU of CalcAtmTransmission
