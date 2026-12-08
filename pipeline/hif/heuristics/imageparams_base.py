@@ -144,7 +144,7 @@ class ImageParamsHeuristics:
         # radius of first null in arcsec = 1.22*lambda/D
         primary_beam_size = \
             1.22 \
-            * cqa.getvalue(cqa.convert(cqa.constants('c'), 'm/s')) \
+            * cqa.getvalue(cqa.convert(cqa.constants('c'), 'm/s')).item() \
             / ref_frequency \
             / smallest_diameter \
             * (180.0 * 3600.0 / math.pi)
