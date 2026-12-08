@@ -15,8 +15,8 @@ from .conversion import get_epoch_as_datetime
 __all__ = [
     "SOLAR_SYSTEM_MODELS_PATH",
     "IERS_TABLES_PATH",
-    "GEODEDIC_TABLES",
-    "GEODEDIC_COLUMNS",
+    "GEODETIC_TABLES",
+    "GEODETIC_COLUMNS",
     "EPOCH_WINDOW",
     "get_file_md5",
     "get_iso_mtime",
@@ -81,8 +81,8 @@ def get_object_info_string(ss_object: str, ss_path: str = SOLAR_SYSTEM_MODELS_PA
 # PIPE-3305: the geodetic tables that measures() reads for an observatory or
 # AZELGEO calculation. Deleting any of them changes or breaks a zenith distance.
 # IERSeop2000, IERSpredict2000, IGRF and SCHED_locations have no effect there.
-GEODEDIC_TABLES = ('IERSeop97', 'IERSpredict', 'TAI_UTC', 'Observatories')
-GEODEDIC_COLUMNS = {
+GEODETIC_TABLES = ('IERSeop97', 'IERSpredict', 'TAI_UTC', 'Observatories')
+GEODETIC_COLUMNS = {
     'IERSeop97': ('dUT1', 'x', 'y'),
     'IERSpredict': ('dUT1', 'x', 'y'),
     'TAI_UTC': ('dUTC', 'Offset'),
@@ -121,10 +121,10 @@ def get_measures_fingerprint(
         geodetic_path = IERS_TABLES_PATH
     digest = hashlib.sha256()
     try:
-        for table_name in GEODEDIC_TABLES:
+        for table_name in GEODETIC_TABLES:
             with casa_tools.TableReader(os.path.join(geodetic_path, table_name)) as table:
                 mjd = None if table_name == 'Observatories' else table.getcol('MJD')
-                for column in GEODEDIC_COLUMNS[table_name]:
+                for column in GEODETIC_COLUMNS[table_name]:
                     values = table.getcol(column)
                     if mjd is not None:
                         values = [v for m, v in zip(mjd, values) if window[0] <= m <= window[1]]
