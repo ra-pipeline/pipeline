@@ -361,9 +361,9 @@ class Mstransform(sessionutils.ParallelTemplate):
 
     def _expand_task_args(self, valid_args_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Hook to expand task arguments, e.g. for per-spw or per-field splitting."""
+        observing_run = self.inputs.context.observing_run
         if self.inputs.per_spw and self.inputs.per_field:
             valid_args_list_per_field_spw = []
-            observing_run = self.inputs.context.observing_run
             do_regrid = sum(1 for args in valid_args_list if args.get('outframe') in ['LSRK', 'REST']) > 0
             if do_regrid:
                 vis_list = utils.deduplicate([args.get('vis') for args in valid_args_list])
@@ -385,17 +385,23 @@ class Mstransform(sessionutils.ParallelTemplate):
                 spw_list = [s.strip() for s in str(spw_value).split(',') if s.strip()]
                 field_list = [s.strip() for s in str(field_value).split(',') if s.strip()]
 
-                for spw, field in itertools.product(spw_list, field_list):
-                    args_field_spw = args.copy()
-                    ms = observing_run.get_ms(args_field_spw['vis'])
-                    vspw_id = observing_run.real2virtual_spw_id(int(spw), ms)
+                # there can be multiple fields with the same name
+                ms = observing_run.get_ms(args['vis'])
+                fields_per_name = collections.defaultdict(set)
+                for field in field_list:
                     fields = ms.get_fields(field)
-                    assert len(fields) == 1, f"Expected exactly one field for {field}, found {len(fields)}"
-                    source_name = fields[0].source.name
-                    args_field_spw['field'] = str(fields[0].id)
+                    for f in fields:
+                        fields_per_name[utils.fieldname_clean(f.name)].add(f.id)
+
+                for spw, (field_name, field_ids) in itertools.product(spw_list, fields_per_name.items()):
+                    args_field_spw = args.copy()
+                    vspw_id = observing_run.real2virtual_spw_id(int(spw), ms)
+                    sorted_field_ids = sorted(field_ids)
+                    source_name = ms.fields[sorted_field_ids[0]].source.name
+                    args_field_spw['field'] = ",".join(map(str, sorted_field_ids))
                     args_field_spw['spw'] = spw
                     base, ext = os.path.splitext(args_field_spw['outputvis'])
-                    args_field_spw['outputvis'] = f'{base}.{utils.fieldname_clean(fields[0].name)}.spw{spw}{ext}'
+                    args_field_spw['outputvis'] = f'{base}.{field_name}.spw{spw}{ext}'
                     if args.get('outframe') in ['LSRK', 'REST']:
                         freq_config = frequency_config.get((source_name, vspw_id))
                         args_field_spw['mode'] = "frequency"
@@ -430,15 +436,20 @@ class Mstransform(sessionutils.ParallelTemplate):
                     valid_args_list_per_field.append(args)
                     continue
 
-                ms = self.inputs.context.observing_run.get_ms(args['vis'])
+                ms = observing_run.get_ms(args['vis'])
                 field_list = [s.strip() for s in str(field_value).split(',') if s.strip()]
+                # there can be multiple fields with the same name
+                fields_per_name = collections.defaultdict(set)
                 for field in field_list:
-                    args_field = args.copy()
-                    args_field['field'] = field
-                    base, ext = os.path.splitext(args_field['outputvis'])
                     fields = ms.get_fields(field)
-                    assert len(fields) == 1, f"Expected exactly one field for {field}, found {len(fields)}"
-                    args_field['outputvis'] = f'{base}.{utils.fieldname_clean(fields[0].name)}{ext}'
+                    for f in fields:
+                        fields_per_name[utils.fieldname_clean(f.name)].add(f.id)
+
+                for field_name, field_ids in fields_per_name.items():
+                    args_field = args.copy()
+                    args_field['field'] = ",".join(map(str, sorted(field_ids)))
+                    base, ext = os.path.splitext(args_field['outputvis'])
+                    args_field['outputvis'] = f'{base}.{utils.fieldname_clean(field_name)}{ext}'
                     valid_args_list_per_field.append(args_field)
 
             return valid_args_list_per_field
