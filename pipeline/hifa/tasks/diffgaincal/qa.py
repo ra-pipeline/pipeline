@@ -85,8 +85,7 @@ class DiffgaincalQAHandler(pqa.QAPlugin):
         residual_data = {}
         for spwid in sorted(set(spwids)):
             # Select data for current SpW and exclude the reference antenna.
-            ind_spw_ant = np.where((spwids == spwid) & (ant_ids != np.unique(refant_id)))[0]
-
+            ind_spw_ant = np.where((spwids == spwid) & (ant_ids != np.unique(refant_id[refant_id>=0])))[0]
             # Compute statistics separately for each correlation (polarization).
             for icorr, corr in enumerate(corr_type):
                 # Select phase angles, SNRs, and corresponding flags for current
@@ -118,7 +117,7 @@ class DiffgaincalQAHandler(pqa.QAPlugin):
                     residual_data[(spwid, corr, ant_name, 'rms')] = np.ma.std(angles_sel_masked)
 
         # Compute stats across all SpWs, per polarization.
-        ind_all = np.where(ant_ids != np.unique(refant_id))[0]
+        ind_all = np.where(ant_ids != np.unique(refant_id[refant_id>=0]))[0]        
         for icorr, corr in enumerate(corr_type):
             # Select data for current polarization.
             flags_all = flags[icorr, 0, ind_all]
