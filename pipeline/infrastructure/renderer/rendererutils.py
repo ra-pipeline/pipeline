@@ -644,71 +644,68 @@ def sep_angles_for_table(context, sepangles, sepplots):
     # then intent, fieldid, fieldname
     # need to make tuple table
     rows = []
-    ref_row = None # reference list of SepAng for chronological comparions with next MS (PIPE-3298)
-    for keyu in sepangles.keys(): 
-        msbasename = keyu
+    ref_rows = [] # reference list of SepAng for chronological comparions with next MS (PIPE-3298)
+    for msbasename in sepangles.keys():
         rows_holder = [] # to get all but allow filtering if too many targets.
-        max_sep = 0.0
-        min_sep = 99.0
-        maxfield = ""
-        minfield = ""
-        for primary, secondaries in sepangles[keyu].items():
+
+        ## build holder lists
+        for primary, secondaries in sepangles[msbasename].items():
             # primary will be intent, fieldid, fieldname
             # secondaries is another dict with intent, fieldid, fieldname as key, and a dict as the value with unit and value.
             intent1 = primary[0]
             field1 = f'{primary[2]} (#{primary[1]})' # can use other string process like -->>  f"{field} (#{fieldid})"
             # pull the items into a tuple
             intent2 = [(fld2,id2,nm2,ang['unit'],ang['value']) for (fld2,id2,nm2),ang in secondaries.items()][0] # only item per secondary.
-            field2 = f'{intent2[2]} (#{intent2[1]})'
+            field2 = f'{intent2[2]} (#{intent2[1]})'            
             if intent2[3] == 'deg':
                 sepvalue=round(intent2[4],2) # set as 2dp
-                if intent1 == 'TARGET':
-                    if sepvalue > max_sep:
-                        max_sep = sepvalue
-                        maxfield = SepAng(msbasename, field1, intent1, field2, intent2[0], sepvalue, sepplots[keyu]['html'])
-                    if sepvalue < min_sep:
-                        min_sep = sepvalue
-                        minfield = SepAng(msbasename, field1, intent1, field2, intent2[0], sepvalue, sepplots[keyu]['html'])
-                rows_holder.append(SepAng(msbasename, field1, intent1, field2, intent2[0], sepvalue, sepplots[keyu]['html'])) # format as the input tuple
+                #rows_holder.append(SepAng(msbasename, field1, intent1, field2, intent2[0], sepvalue, sepplots[msbasename]['html'])) # format as the input tuple
+                rows_holder.append([msbasename, field1, intent1, field2, intent2[0], sepvalue])
                 # Log output so all fields/intents are at least listed even if filtered below.
                 LOG.info('Separation Angle of Fields: '+field1+'('+intent1+') - '+field2+'('+intent2[0]+') is '+str(sepvalue)+' deg')
             else:
-                rows_holder.append(SepAng(msbasename, field1, intent1, field2, intent2[0], 'n/a', 'n/a')) # if there is an issue with unit or something return n/a
+                #rows_holder.append(SepAng(msbasename, field1, intent1, field2, intent2[0], 'n/a', 'n/a')) # if there is an issue with unit or something return n/a
+                rows_holder.append([msbasename, field1, intent1, field2, intent2[0], 'n/a'])
                 LOG.info('Separation Angle of Fields: '+field1+'('+intent1+') - '+field2+'('+intent2[0]+') is n/a')
-
-        # PIPE-3298 (reduce sepangle plots for MSs that are exactly the same)                
-        # For the first MS fill the ref(erance)_row
-        if ref_row is None:
-            ref_row = rows_holder
-
-        # for any MS after the first run a comparion on the SepAng tuples
-        # appended to the row_holder and the ref_row.
-        # If these are all the same, rewrite the row_holder
-        # that propagates to the final weblog table entry to
-        # use the _plot_ from the reference MS.
-        # SepAng tuple is 6 elements (ms, field1, intent1, field2, intent2, sepang, html)
-        else:
-            replaceplot=True
-            for rowlp in range(len(ref_row)):
-                if not set(ref_row[rowlp][1:6]).issubset(set(rows_holder[rowlp][1:6])):
-                    replaceplot=False
-
-            if replaceplot:
-                for rowlp in range(len(ref_row)):
-                    rows_holder[rowlp] = SepAng(rows_holder[rowlp][0],rows_holder[rowlp][1],rows_holder[rowlp][2],rows_holder[rowlp][3],rows_holder[rowlp][4],rows_holder[rowlp][5],ref_row[rowlp][6])
-            # otherwise set the refernce row to the current MS for the
-            # next chronological MS comparion in sequence
-            else:
-                ref_row = rows_holder
                
-        # now we assess if we have too many targets and
-        # only append the fields with max and min separations
+        # PIPE-3298 (reduce sepangle plots for MSs that are exactly the same)                
+        # For the first MS fill the ref(erance)_rows for pair match
+        if not ref_rows:
+            ref_rows = rows_holder # holds list of lists, each [msbasename, field1, intent1, field2, intent2, sepvalue]
+            
+        # if all parameters match, the ref_rows contains all
+        # values for the previous chronological MS. Otherwise,
+        # the reference rows are set to the current MS.
+        else:
+            for rowlp in range(len(ref_rows)):
+                if not set(ref_rows[rowlp][1:6]).issubset(set(rows_holder[rowlp][1:6])): # compare all but index 0 - msbasename
+                    ref_rows= rows_holder
+                    break
+
+        # now we loop over the rows_holder and replace
+        # with the SepAng correct tuple adding the HTML plot.
+        # The sepplots used is that from the ref_rows MS
+        # - either the preceeding MS or the current one.
+        for rowlp in range(len(ref_rows)):
+            rows_holder[rowlp] = SepAng(rows_holder[rowlp][0],rows_holder[rowlp][1],rows_holder[rowlp][2],rows_holder[rowlp][3],rows_holder[rowlp][4],rows_holder[rowlp][5],sepplots[ref_rows[0][0]]['html'])
+        # set maxfield and minfield of the list           
+        rows_filtered_tar = [rowt for rowt in rows_holder if rowt[2] == 'TARGET']
+        # on the TARGET only rows max/min on the seperation angle
+        # used later if we have more TARGETs than MaxTargets
+        maxfield = max(rows_filtered_tar, key=lambda x: x[5])
+        minfield = min(rows_filtered_tar, key=lambda x: x[5])  
+
+        # finally append to the entire row list for the weblog table.
+        # Assess if we have too many targets and if so,
+        # only append the TARGET rows with max and min separations
         # along with any CHECK intents to be tabulated.
         field_counts = collections.Counter(elem.intent1 for elem in rows_holder)
         if field_counts['TARGET'] > MaxTargets:
             LOG.info('There are more than 5 target fields will populate importdata table with min/max separation TARGET to PHASE')
+            # append only the minfield and maxfield
             rows.append(minfield)
             rows.append(maxfield)
+            # append all CHECK intents
             for row in rows_holder:
                 if row.intent1 == 'CHECK':
                     rows.append(row)
@@ -717,7 +714,7 @@ def sep_angles_for_table(context, sepangles, sepplots):
             for row in rows_holder:
                 rows.append(row)
                     
-
+        # rows is every separate individual row for all MSs, and merge_td_columns cleans up
     return utils.merge_td_columns(rows)   
 
 
