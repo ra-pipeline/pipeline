@@ -78,9 +78,7 @@ def get_object_info_string(ss_object: str, ss_path: str = SOLAR_SYSTEM_MODELS_PA
     return f"Solar System models used for {ss_object} => " + info_string
 
 
-# PIPE-3305: the geodetic tables that measures() reads for an observatory or
-# AZELGEO calculation. Deleting any of them changes or breaks a zenith distance.
-# IERSeop2000, IERSpredict2000, IGRF and SCHED_locations have no effect there.
+# The geodetic tables that measures() reads for an observatory or AZELGEO calculation.
 GEODETIC_TABLES = ('IERSeop97', 'IERSpredict', 'TAI_UTC', 'Observatories')
 GEODETIC_COLUMNS = {
     'IERSeop97': ('dUT1', 'x', 'y'),
