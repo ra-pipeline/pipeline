@@ -217,7 +217,7 @@ def test_string_representation_for_IERS_info_when_data_is_not_found():
 
 def test_measures_fingerprint_is_a_hex_string():
     """The fingerprint of the tables measures() reads is 16 hex characters."""
-    fingerprint = get_measures_fingerprint()
+    fingerprint = get_measures_fingerprint((58000.0, 58015.0))
     assert fingerprint != 'NOT FOUND', 'the geodetic tables are not available'
     assert len(fingerprint) == 16
     assert all(character in '0123456789abcdef' for character in fingerprint)
@@ -225,4 +225,4 @@ def test_measures_fingerprint_is_a_hex_string():
 
 def test_measures_fingerprint_when_tables_are_missing():
     """A geodetic directory without the four tables returns NOT FOUND."""
-    assert get_measures_fingerprint(geodetic_path=WRONG_GEODETIC_PATH) == 'NOT FOUND'
+    assert get_measures_fingerprint((58000.0, 58015.0), geodetic_path=WRONG_GEODETIC_PATH) == 'NOT FOUND'

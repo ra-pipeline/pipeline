@@ -17,7 +17,6 @@ __all__ = [
     "IERS_TABLES_PATH",
     "GEODETIC_TABLES",
     "GEODETIC_COLUMNS",
-    "EPOCH_WINDOW",
     "get_file_md5",
     "get_iso_mtime",
     "get_solar_system_model_files",
@@ -86,13 +85,10 @@ GEODETIC_COLUMNS = {
     'TAI_UTC': ('dUTC', 'Offset'),
     'Observatories': ('Long', 'Lat', 'Height'),
 }
-# MJD window of the recorded reference values. Values past the last measured row
-# of IERSeop97 are predictions, and predictions change with every update.
-EPOCH_WINDOW = (56000.0, 61000.0)
 
 
 def get_measures_fingerprint(
-    window: tuple[float, float] = EPOCH_WINDOW,
+    window: tuple[float, float],
     geodetic_path: str | None = None,
 ) -> str:
     """Return a 16-character digest of the geodetic values measures() reads.
@@ -105,8 +101,9 @@ def get_measures_fingerprint(
 
     Parameters:
     ----------
-    window : tuple, optional
-        Lower and upper MJD bounds of the values to hash
+    window : tuple
+        Lower and upper MJD bounds of the rows to hash: the epochs of the data
+        that a set of recorded values depends on
     geodetic_path : str, optional
         Directory of the geodetic tables. Defaults to the measures() directory
 

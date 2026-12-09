@@ -8,7 +8,6 @@ grid to avoid the unnecessarily dense SQLD sampling grid, with a floor of
 50 retained timestamps so a short field keeps its resolution.
 """
 import datetime
-import warnings
 
 import numpy as np
 import pytest
@@ -156,7 +155,8 @@ _TELMJDS = [
 
 _ZD_LEVEL_TOL = 1e-6  # deg, absorbs the constant offset a data refresh adds
 _ZD_PATTERN_TOL = 1e-7  # deg, checks the shape after the offset is removed
-_MEASURES_FP = '60ece9bd21e01000'  # fingerprint of the data these values came from
+_MEASURES_WINDOW = (58000.0, 58015.0)  # MJD around the observation date, 2017-09-11
+_MEASURES_FP = '0cb8a048ee5b8987'  # recorded with _ZDS; update only together with them
 
 
 def _level_and_pattern(actual, expected):
@@ -182,7 +182,7 @@ class TestZdTelmjd:
         """Check the level and the pattern of the zenith-distance series."""
         result = compute_zd_telmjd_for_ms(ms)
         field = result[3]
-        fingerprint = get_measures_fingerprint()
+        fingerprint = get_measures_fingerprint(_MEASURES_WINDOW)
         offset, residual = _level_and_pattern(field['zd'], _ZDS)
         message = (
             f'zd series mismatch: level offset {offset:.3e} deg '
@@ -212,22 +212,6 @@ class TestZdTelmjd:
         for i, (actual, expected) in enumerate(zip(field['telmjd'], expected_dts)):
             assert actual == expected, (
                 f"telmjd[{i}] exact mismatch: {actual!r} != {expected!r}"
-            )
-
-
-@pytest.mark.unit
-class TestMeasuresData:
-    """Checks on the geodetic data behind the recorded values. No MS required."""
-
-    def test_fingerprint_is_recorded(self):
-        """Warn when the geodetic tables differ from the recorded reference."""
-        fingerprint = get_measures_fingerprint()
-        if fingerprint != _MEASURES_FP:
-            warnings.warn(
-                f'CASA measures data changed: fingerprint {fingerprint}, '
-                f'recorded {_MEASURES_FP}. The level check absorbs a constant '
-                'shift, but the recorded _ZDS values may need re-derivation.',
-                stacklevel=2,
             )
 
 
