@@ -1474,9 +1474,13 @@ class SpwIdVsFreqChart:
                 lo_freq = float(lo_freq_decimal)
                 if_freqs = [4.0, 12.0]
                 # LSB
-                frequency_ranges.append([lo_freq - if_freqs[1], lo_freq - if_freqs[0]])
+                lsb_range = [lo_freq - if_freqs[1], lo_freq - if_freqs[0]]
+                if not (lsb_range[1] < xmin or xmax < lsb_range[0]):
+                    frequency_ranges.append(lsb_range)
                 # USB
-                frequency_ranges.append([lo_freq + if_freqs[0], lo_freq + if_freqs[1]])
+                usb_range = [lo_freq + if_freqs[0], lo_freq + if_freqs[1]]
+                if not (usb_range[1] < xmin or xmax < usb_range[0]):
+                    frequency_ranges.append(usb_range)
         else:
             for spwid_list in spw_groups:
                 _xmin = np.inf
