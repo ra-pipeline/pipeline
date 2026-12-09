@@ -5,6 +5,8 @@ import collections.abc
 import copy
 import datetime
 import enum
+import json
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -16,8 +18,35 @@ import pipeline.infrastructure.utils as utils
 from pipeline import environment
 from pipeline.domain import measures
 from pipeline.domain.datatype import DataType
+from pipeline.domain.measures import FluxDensityUnits
+from pipeline.h.tasks.applycal.applycal import ApplycalResults
 from pipeline.h.tasks.common import flagging_renderer_utils as flagutils
+from pipeline.h.tasks.common.commonfluxresults import FluxCalibrationResults
+from pipeline.hif.tasks.applycal.ifapplycal import IFApplycal
 from pipeline.hifa.tasks.flagging.flagdeteralma import FlagDeterALMAResults
+from pipeline.hifa.tasks.fluxscale.gcorfluxscale import GcorFluxscale
+from pipeline.hifa.tasks.gfluxscaleflag import Gfluxscaleflag
+from pipeline.hifa.tasks.gfluxscaleflag.resultobjects import GfluxscaleflagResults
+from pipeline.hifv.tasks.finalcals.applycals import Applycals
+from pipeline.hifv.tasks.finalcals.finalcals import Finalcals, FinalcalsResults
+from pipeline.hifv.tasks.flagging.checkflag import Checkflag, CheckflagResults
+from pipeline.hifv.tasks.flagging.flagdetervla import FlagDeterVLA, FlagDeterVLAResults
+from pipeline.hifv.tasks.flagging.targetflag import Targetflag, TargetflagResults
+from pipeline.hifv.tasks.fluxscale.fluxboot import Fluxboot, FluxbootResults
+from pipeline.hifv.tasks.fluxscale.solint import Solint, SolintResults
+from pipeline.hifv.tasks.importdata.importdata import VLAImportData, VLAImportDataResults
+from pipeline.hifv.tasks.priorcals import Priorcals
+from pipeline.hifv.tasks.priorcals.resultobjects import PriorcalsResults
+from pipeline.hifv.tasks.semiFinalBPdcals.semiFinalBPdcals import semiFinalBPdcals, semiFinalBPdcalsResults
+from pipeline.hifv.tasks.setmodel.vlasetjy import VLASetjy
+from pipeline.hifv.tasks.statwt.statwt import Statwt, StatwtResults
+from pipeline.hifv.tasks.testBPdcals.testBPdcals import testBPdcals, testBPdcalsResults
+from pipeline.hsd.tasks.applycal.applycal import SDApplycal
+from pipeline.hsd.tasks.baselineflag.baselineflag import SDBLFlag, SDBLFlagResults
+from pipeline.hsd.tasks.imaging.imaging import SDImaging
+from pipeline.hsd.tasks.imaging.resultobjects import SDImagingResults
+from pipeline.hsd.tasks.restoredata.restoredata import SDRestoreData, SDRestoreDataResults
+from pipeline.hsdn.tasks.restoredata.restoredata import NRORestoreData, NRORestoreDataResults
 from pipeline.infrastructure.renderer import regression
 
 LOG = infrastructure.logging.get_logger(__name__)
@@ -127,16 +156,19 @@ class PipelineStatsCollection:
     """
     def __init__(self):
         self.stats_collection_mous = {}
-
         self.stats_collection_eb = {}
-        # {eb_name: [stat, stat, stat]}
-
         self.stats_collection_spw = {}
-
         self.stats_collection_source = {}
 
     def add_stat(self, stat: PipelineStatistic, level: PipelineStatisticLevel,
                  mous: str = None, source: str = None, eb: str = None, spw: str = None):
+
+        if level is None:
+            if stat.level is not None:
+                level = stat.level
+            else:
+                LOG.warning(f"Pipeline statistic {stat.name} does not have a level specified. It will not be added to the stats collection.")
+                return
 
         # deal with situation in which eb level is specificed but not eb
         if level == PipelineStatisticLevel.MOUS:
@@ -190,7 +222,6 @@ class PipelineStatsCollection:
         final_dict[mous_name]["TARGET"] = {}
         for source_name, source_stats in self.stats_collection_source.items():
             final_dict[mous_name]["TARGET"][source_name] = {stat.name: stat.to_dict() for stat in source_stats}
-        LOG.info(f"Final dict: {final_dict}")
 
         # # Step through the collected statistics values and construct
         # # a dictionary representation. The output format is as follows:
@@ -215,6 +246,8 @@ class PipelineStatsCollection:
         # #           }
         # #       }
         # #    }
+        # #    "STAGE": {
+        # #       stage_name: {}
         # #  }
         # #  header: {version: 0.1, creation_date: YYMMDD-HH:MM:SS Z}
         # # }
@@ -265,10 +298,11 @@ def n_eb(context) -> str:
 
 
 def stage_duration(context) -> list:
-    #TODO: copied from htmlrenderer.py. Should be pulled out into a common function.
+    # TODO: copied from htmlrenderer.py. Should be pulled out into a common function.
+    # TODO: is this still correct after the update to the timetracker db? 
 
-    ## Obtain time duration of tasks by the difference of start times from successive tasks.
-    ## The end time of the last task is tentatively defined as the time of current time.
+    # Obtain time duration of tasks by the difference of start times from successive tasks.
+    # The end time of the last task is tentatively defined as the time of current time.
 
     timestamps = [r.read().timestamps.start for r in context.results]
 
@@ -324,7 +358,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc='Proposal id number',
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p1)
 
     p2 = PipelineStatistic(
@@ -333,7 +368,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="pipeline version string",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p2)
 
     p3 = PipelineStatistic(
@@ -342,7 +378,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="recipe name",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p3)
 
     p4 = PipelineStatistic(
@@ -351,7 +388,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="casa version string",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p4)
 
     p5 = PipelineStatistic(
@@ -360,7 +398,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="Member Obs Unit Set ID",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p5)
 
     p6 = PipelineStatistic(
@@ -380,7 +419,8 @@ def _get_mous_values(context, mous: str, ms_list: list[MeasurementSet],
         longdesc="Band(s) used in observations.",
         origin=import_program,
         level=level,
-        )
+    )
+
     stats_collection_list.append(p7)
 
     science_source_names = sorted({source.name for source in ms_list[0].sources if 'TARGET' in source.intents})
@@ -649,7 +689,7 @@ def get_stats_from_context(context) -> PipelineStatsCollection:
     LOG.info("Getting pipeline statistics from context")
     mous = context.get_oussid()
 
-    # List of datatypes to use (in order) for fetching EB-level information.
+    # list of datatypes to use (in order) for fetching EB-level information.
     # The following function call will fetch all the MSes for only the first
     # datatype it finds in the list. This is needed so that information is
     # not repeated for the ms and _targets.ms when both are present.
@@ -722,11 +762,11 @@ class ResultsStatsExtractor(abc.ABC):
             return False
 
     @abc.abstractmethod
-    def handle(self, result: Results, context=None) -> PipelineStatistic:
+    def handle(self, result: Results, context=None) -> list[tuple[str, PipelineStatistic]]:
         """
         [Abstract] Extract pipeline statistics values
 
-        This method should return a PipelineStatistic object
+        This method should return a list of (eb name, PipelineStatistic) tuples
 
         :param result:
         :return:
@@ -803,7 +843,7 @@ class FlagDeterALMAResultsExtractor(ResultsStatsExtractor):
     result_cls = FlagDeterALMAResults
     child_cls = None
 
-    def handle(self, result: FlagDeterALMAResults, context) -> dict:
+    def handle(self, result: FlagDeterALMAResults, context) -> list[tuple[str, PipelineStatistic]]:
         value = self.calculate_value(result, context)
         ps = self.create_stat(value)
         return ps
@@ -832,17 +872,1092 @@ class FlagDeterALMAResultsExtractor(ResultsStatsExtractor):
                             output_dict[ms][reason] = percentage
         return output_dict
 
-    def create_stat(self, value_dict: dict) -> dict:
+    def create_stat(self, value_dict: dict) -> list[tuple[str, PipelineStatistic]]:
         longdescription = "dictionary giving percentage of data newly flagged by the following intents: online, shadow, qa0, qa2 before and template flagging agents"
-        stats = {}
+        stats = []
         for ms in value_dict:
             ps = PipelineStatistic(name="flagdata_percentage",
                                    value=value_dict[ms],
                                    longdesc=longdescription,
                                    units='%',
                                    level=PipelineStatisticLevel.EB)
-            stats[ms] = ps
+            stats.append((ms, ps))
         return stats
+
+
+class FluxcalflagResultsStatsExtractor(ResultsStatsExtractor):
+    """Regression test result extractor for hifa_gfluxscaleflag.
+
+    The extracted values are:
+       - the number of flagged rows before this task
+       - the number of flagged rows after this task
+       - QA score
+    """
+
+    result_cls = GfluxscaleflagResults
+    child_cls = None
+    generating_task = Gfluxscaleflag
+
+    def handle(self, result: GfluxscaleflagResults, context) -> list[tuple[str, PipelineStatistic]]:
+        before, after = self.calculate_value(result, context)
+        vis = result.inputs['vis']
+        ps = self.create_stat(before, after, vis)
+        return ps
+
+    def calculate_value(self, result: GfluxscaleflagResults, context):
+        """Extract values for testing.
+
+        Args:
+            result: GfluxscaleflagResults object
+        
+        Returns:
+            OrderedDict[str, float]
+        """
+        summaries_by_name = {s['name']: s for s in result.cafresult.summaries}
+
+        num_flags_before = summaries_by_name['before']['flagged']
+
+        if 'after' in summaries_by_name:
+            num_flags_after = summaries_by_name['after']['flagged']
+        else:
+            num_flags_after = num_flags_before
+
+        return int(num_flags_before), int(num_flags_after)
+
+    def create_stat(self, before, after, vis) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for regression tests: number of flags before gfluxscaleflag."
+        ps1 = PipelineStatistic(name="gfluxscaleflag_before",
+                               value=before,
+                               longdesc=longdescription,
+                               level=PipelineStatisticLevel.EB)
+        longdescription = "Added for regression tests: number of flags after gfluxscaleflag."
+        ps2 = PipelineStatistic(name="gfluxscaleflag_after",
+                               value=after,
+                               longdesc=longdescription,
+                               level=PipelineStatisticLevel.EB)
+        return [(vis, ps1), (vis, ps2)]
+
+
+class GcorFluxscaleResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Regression test result extractor for hifa_gcorfluxscale.
+
+    The extracted values are:
+       - Stokes I for each field and spw, in Jy
+    """
+
+    result_cls = FluxCalibrationResults
+    child_cls = None
+    generating_task = GcorFluxscale
+
+    def handle(self, result:FluxCalibrationResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result:FluxCalibrationResults) -> dict:
+        """
+        Extract values for testing.
+
+        Args:
+            result: FluxCalibrationResults object
+        
+        Returns:
+            OrderedDict[str, float]
+        """
+        d = {}
+        for field_id, measurements in result.measurements.items():
+            for m in measurements:
+                key = 'field_{}.spw_{}.I'.format(field_id, m.spw_id)
+                d[key] = float(m.I.to_units(FluxDensityUnits.JANSKY))
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for regression tests: flux density results from flux calibration."
+        ps1 = PipelineStatistic(name="fluxcal_I",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class ApplycalResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Regression test result extractor for applycal tasks.
+
+    The extracted values are:
+       - the number of flagged and scanned rows before this task
+       - the number of flagged and scanned rows after this task
+       - QA score
+    """
+
+    result_cls = ApplycalResults
+    child_cls = None
+    generating_task = IFApplycal
+
+    def handle(self, result:FluxCalibrationResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result:ApplycalResults) -> dict:
+        """
+        Extract values for testing.
+
+        Args:
+            result: ApplycalResults object
+        
+        Returns:
+            OrderedDict[str, float]
+        """
+        d = {}
+
+        try:
+            summaries_by_name = {s['name']: s for s in result.summaries}
+            num_flags_before = summaries_by_name['before']['flagged']
+            num_flags_after = summaries_by_name['applycal']['flagged']
+            
+            d['num_rows_flagged.before'] = int(num_flags_before)
+            d['num_rows_flagged.after'] = int(num_flags_after)
+
+            flag_summary_before = summaries_by_name['before']
+            for scan_id, v in flag_summary_before['scan'].items():
+                d['scan_{}.num_rows_flagged.before'.format(scan_id)] = int(v['flagged'])
+
+            flag_summary_after = summaries_by_name['applycal']
+            for scan_id, v in flag_summary_after['scan'].items():
+                d['scan_{}.num_rows_flagged.after'.format(scan_id)] = int(v['flagged'])
+
+        except:
+            LOG.info("Some information missing from ApplycalResults. Omitting from resgression comparison.")
+            d = {}
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for regression tests: applycal flags before and after"
+        ps1 = PipelineStatistic(name="applycal_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class VLAApplycalResultsStatsExtractor(ApplycalResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_applycals.
+    
+    It extends ApplycalResultsStatsExtractor to use the same extraction logic.
+    """
+    result_cls = ApplycalResults
+    child_cls = None
+    generating_task = Applycals
+
+
+class CheckflagResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_checkflag.
+    
+    Extract flagging summaries from CheckflagResults.
+    """
+    result_cls = CheckflagResults
+    child_cls = None
+    generating_task = Checkflag
+
+    def handle(self, result: CheckflagResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: CheckflagResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: CheckflagResults object
+
+        Returns:
+            dict[str, Union[int, dict]]
+        """
+        d = {}
+        try:
+            summaries_by_name = {s['name']: s for s in result.summaries}
+            
+            if 'before' in summaries_by_name:
+                num_flags_before = summaries_by_name['before']['flagged']
+                d['num_rows_flagged.before'] = int(num_flags_before)
+                
+                flag_summary_before = summaries_by_name['before']
+                scan_before = {}
+                for scan_id, v in flag_summary_before['scan'].items():
+                    scan_before[f'scan_{scan_id}'] = int(v['flagged'])
+                if scan_before:
+                    d['scan.num_rows_flagged.before'] = scan_before
+            else:
+                d['num_rows_flagged.before'] = None
+
+            if 'after' in summaries_by_name:
+                num_flags_after = summaries_by_name['after']['flagged']
+                d['num_rows_flagged.after'] = int(num_flags_after)
+                
+                flag_summary_after = summaries_by_name['after']
+                scan_after = {}
+                for scan_id, v in flag_summary_after['scan'].items():
+                    scan_after[f'scan_{scan_id}'] = int(v['flagged'])
+                if scan_after:
+                    d['scan.num_rows_flagged.after'] = scan_after
+            else:
+                d['num_rows_flagged.after'] = None
+
+        except Exception as e:
+            LOG.info(f"Some information missing from CheckflagResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: checkflag flagging summaries."
+        ps1 = PipelineStatistic(name="checkflag_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class TargetflagResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_targetflag.
+    
+    Extract flagging summaries from TargetflagResults.
+    """
+    result_cls = TargetflagResults
+    child_cls = None
+    generating_task = Targetflag
+
+    def handle(self, result: TargetflagResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: TargetflagResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: TargetflagResults object
+
+        Returns:
+            dict[str, Union[int, dict]]
+        """
+        d = {}
+        try:
+            summaries_by_name = {s['name']: s for s in result.summarydict}
+            
+            if 'Summary' in summaries_by_name:
+                num_flags_summary = summaries_by_name['Summary']['flagged']
+                d['num_rows_flagged.summary'] = int(num_flags_summary)
+                
+                flag_summary = summaries_by_name['Summary']
+                scan_summary = {}
+                for scan_id, v in flag_summary['scan'].items():
+                    scan_summary[f'scan_{scan_id}'] = int(v['flagged'])
+                if scan_summary:
+                    d['scan.num_rows_flagged.summary'] = scan_summary
+
+        except Exception as e:
+            LOG.info(f"Some information missing from TargetflagResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: targetflag flagging summaries."
+        ps1 = PipelineStatistic(name="targetflag_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class FluxbootResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_fluxboot.
+
+    The extracted values are:
+       - the flux_densities value (single spw)
+       - spectral index list values (spix, curvature, delta, gamma coefficients)
+    """
+    result_cls = FluxbootResults
+    child_cls = None
+    generating_task = Fluxboot
+
+    def handle(self, result: FluxbootResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: FluxbootResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: FluxbootResults object
+
+        Returns:
+            dict[str, Union[float, dict]]
+        """
+        d = {}
+        try:
+            flux_densities = result.flux_densities
+            spindex = result.spindex_results
+
+            # Extract flux densities per spw
+            flux_dict = {}
+            for i, spw in enumerate(sorted(result.spws)):
+                flux_dict[f'spw_{spw}'] = _plain(flux_densities[i][0])
+            if flux_dict:
+                d['flux_densities'] = flux_dict
+
+            # Extract spectral index parameters
+            if spindex:
+                d['spindex.spix'] = float(spindex[0]['spix'])
+                d['spindex.curvature'] = float(spindex[0]['curvature'])
+                d['spindex.delta'] = float(spindex[0]['delta'])
+                d['spindex.gamma'] = float(spindex[0]['gamma'])
+
+        except Exception as e:
+            LOG.info(f"Some information missing from FluxbootResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: fluxboot flux densities and spectral index."
+        ps1 = PipelineStatistic(name="fluxboot_results",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class SolintResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_solint.
+
+    The extracted values are:
+       - long solution interval per band
+       - short solution interval per band
+       - shortsol2 variable interval per band
+    """
+    result_cls = SolintResults
+    child_cls = None
+    generating_task = Solint
+
+    def handle(self, result: SolintResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: SolintResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: SolintResults object
+
+        Returns:
+            dict[str, dict[str, float]]
+        """
+        d = {}
+        try:
+            solint_dict = {}
+            for band, value in result.longsolint.items():
+                solint_dict[f'{band}-band'] = {
+                    'longsolint': _plain(value),
+                    'short_solint': _plain(result.short_solint[band]),
+                    'shortsol2': _plain(result.shortsol2[band])
+                }
+            if solint_dict:
+                d['solution_intervals'] = solint_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from SolintResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: solint solution intervals per band."
+        ps1 = PipelineStatistic(name="solint_intervals",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class PriorcalsResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_priorcals.
+
+    The extracted values are:
+       - Opacities per spw
+    """
+    result_cls = PriorcalsResults
+    child_cls = None
+    generating_task = Priorcals
+
+    def handle(self, result: PriorcalsResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: PriorcalsResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: PriorcalResults object
+
+        Returns:
+            dict[str, dict[str, float]]
+        """
+        d = {}
+        try:
+            opacity_dict = {}
+            for idx, opacity in enumerate(result.oc_result.opacities):
+                spw = result.oc_result.spw.split(',')[idx]
+                opacity_dict[f'spw_{spw}'] = opacity
+            if opacity_dict:
+                d['opacity'] = opacity_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from PriorcalsResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: priorcals opacities per spw."
+        ps1 = PipelineStatistic(name="priorcals_opacity",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class VLASetjyResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_vlasetjy.
+
+    The extracted values are:
+       - Stokes I flux value per field
+    """
+    result_cls = FluxCalibrationResults
+    child_cls = None
+    generating_task = VLASetjy
+
+    def handle(self, result: FluxCalibrationResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: FluxCalibrationResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: FluxCalibrationResults object
+
+        Returns:
+            dict[str, dict[str, float]]
+        """
+        d = {}
+        try:
+            flux_dict = {}
+            for field, fluxlist in result.measurements.items():
+                flux_I = float(fluxlist[0].I.value)
+                flux_dict[f'field_{field}'] = {'I': flux_I}
+            if flux_dict:
+                d['flux'] = flux_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from FluxCalibrationResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: vlasetjy flux calibration values."
+        ps1 = PipelineStatistic(name="vlasetjy_flux",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class VLAStatwtResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_statwt.
+
+    The extracted values are:
+       - mean and variance
+    """
+    result_cls = StatwtResults
+    child_cls = None
+    generating_task = Statwt
+
+    def handle(self, result: StatwtResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: StatwtResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: StatwtResults object
+
+        Returns:
+            dict[str, float]
+        """
+        d = {}
+        try:
+            if result.jobs:
+                d['mean'] = _plain(result.jobs[0]['mean'])
+                d['variance'] = _plain(result.jobs[0]['variance'])
+
+        except Exception as e:
+            LOG.info(f"Some information missing from StatwtResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: statwt mean and variance."
+        ps1 = PipelineStatistic(name="statwt_stats",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class VLAImportDataResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_importdata.
+
+    The extracted values are:
+       - number of antennas
+       - max integration time
+    """
+    result_cls = VLAImportDataResults
+    child_cls = None
+    generating_task = VLAImportData
+
+    def handle(self, result: VLAImportDataResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.mses[0].name if result.mses else None
+        if vis and val:
+            ps = self.create_stat(vis, val)
+            return ps
+        return []
+
+    def calculate_value(self, result: VLAImportDataResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: VLAImportDataResults object
+
+        Returns:
+            dict[str, Union[int, float]]
+        """
+        d = {}
+        try:
+            if result.mses:
+                d['numantennas'] = len(result.mses[0].antennas)
+                d['vla_max_integration_time'] = _plain(result.mses[0].get_integration_time_stats(stat_type="max"))
+
+        except Exception as e:
+            LOG.info(f"Some information missing from VLAImportDataResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: VLA import data antenna count and integration time."
+        ps1 = PipelineStatistic(name="vla_importdata_stats",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class FlagDeterVLAResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_flagdata.
+
+    The extracted values are:
+       - number of flags per category
+    """
+    result_cls = FlagDeterVLAResults
+    child_cls = None
+    generating_task = FlagDeterVLA
+
+    def handle(self, result: FlagDeterVLAResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: FlagDeterVLAResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: FlagDeterVLAResults object
+
+        Returns:
+            dict[str, dict[str, int]]
+        """
+        d = {}
+        try:
+            flag_dict = {}
+            for summary in result.summaries:
+                category = summary['name']
+                flag_dict[category] = int(summary['flagged'])
+            if flag_dict:
+                d['flagged'] = flag_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from FlagDeterVLAResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: VLA flagdata flagging by category."
+        ps1 = PipelineStatistic(name="vla_flagdata_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class testBPdcalsResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_testBPdcals.
+
+    The extracted values are:
+       - number of flagged solutions per band for bandpass and delay
+    """
+    result_cls = testBPdcalsResults
+    child_cls = None
+    generating_task = testBPdcals
+
+    def handle(self, result: testBPdcalsResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: testBPdcalsResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: testBPdcalsResults object
+
+        Returns:
+            dict[str, dict[str, dict[str, int]]]
+        """
+        d = {}
+        try:
+            bandpass_dict = {}
+            for band, flagdict in result.flaggedSolnApplycalbandpass.items():
+                bandpass_dict[f'{band}-band'] = int(flagdict['all']['flagged'])
+            if bandpass_dict:
+                d['bandpass.flagged'] = bandpass_dict
+
+            delay_dict = {}
+            for band, flagdict in result.flaggedSolnApplycaldelay.items():
+                delay_dict[f'{band}-band'] = int(flagdict['all']['flagged'])
+            if delay_dict:
+                d['delay.flagged'] = delay_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from testBPdcalsResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: testBPdcals flagged solutions per band."
+        ps1 = PipelineStatistic(name="testbpdcals_flagged",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class semiFinalBPdcalsResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_semiFinalBPdcals.
+
+    The extracted values are:
+       - number of flagged solutions per band for bandpass and delay
+    """
+    result_cls = semiFinalBPdcalsResults
+    child_cls = None
+    generating_task = semiFinalBPdcals
+
+    def handle(self, result: semiFinalBPdcalsResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: semiFinalBPdcalsResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: semiFinalBPdcalsResults object
+
+        Returns:
+            dict[str, dict[str, dict[str, int]]]
+        """
+        d = {}
+        try:
+            bandpass_dict = {}
+            for band, flagdict in result.flaggedSolnApplycalbandpass.items():
+                bandpass_dict[f'{band}-band'] = int(flagdict['all']['flagged'])
+            if bandpass_dict:
+                d['bandpass.flagged'] = bandpass_dict
+
+            delay_dict = {}
+            for band, flagdict in result.flaggedSolnApplycaldelay.items():
+                delay_dict[f'{band}-band'] = int(flagdict['all']['flagged'])
+            if delay_dict:
+                d['delay.flagged'] = delay_dict
+
+        except Exception as e:
+            LOG.info(f"Some information missing from semiFinalBPdcalsResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: semiFinalBPdcals flagged solutions per band."
+        ps1 = PipelineStatistic(name="semifinalbpdcals_flagged",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class FinalcalsResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hifv_finalcals.
+
+    The extracted values are:
+       - number of flagged solutions for bandpass and delay
+    """
+    result_cls = FinalcalsResults
+    child_cls = None
+    generating_task = Finalcals
+
+    def handle(self, result: FinalcalsResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: FinalcalsResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: FinalcalsResults object
+
+        Returns:
+            dict[str, int]
+        """
+        d = {}
+        try:
+            d['bandpass.flagged'] = int(result.flaggedSolnApplycalbandpass['all']['flagged'])
+            d['delay.flagged'] = int(result.flaggedSolnApplycaldelay['all']['flagged'])
+
+        except Exception as e:
+            LOG.info(f"Some information missing from FinalcalsResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: finalcals flagged solutions."
+        ps1 = PipelineStatistic(name="finalcals_flagged",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class SDApplycalResultsStatsExtractor(ApplycalResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for sd_applycal.
+    
+    It extends ApplycalResultsStatsExtractor to use the same extraction logic.
+    """
+    result_cls = ApplycalResults
+    child_cls = None
+    generating_task = SDApplycal
+
+
+class SDBLFlagResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for sd_blfrag.
+
+    The extracted values are:
+       - the number of flagged and scanned rows before this task
+       - the number of flagged and scanned rows after this task
+       - QA scores
+    """
+    result_cls = SDBLFlagResults
+    child_cls = None
+    generating_task = SDBLFlag
+
+    def handle(self, result: SDBLFlagResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        vis = result.inputs['vis']
+        ps = self.create_stat(vis, val)
+        return ps
+
+    def calculate_value(self, result: SDBLFlagResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: SDBLFlagResults object
+        
+        Returns:
+            dict[str, Union[int, dict]]
+        """
+        d = {}
+        try:
+            flag_dict = {}
+            for summary in result.outcome['flagdata_summary']:
+                name = None
+                prop = None
+                for k, v in summary.items():
+                    if 'name' == k:
+                        name = v
+                    elif isinstance(v, dict):
+                        prop = v
+                if name is not None and prop is not None:
+                    flag_dict[f'num_rows_flagged.{name}'] = int(prop['flagged'])
+                    scan_dict = {}
+                    for scan_id, v in prop['scan'].items():
+                        scan_dict[f'scan_{scan_id}'] = int(v['flagged'])
+                    if scan_dict:
+                        flag_dict[f'scan.num_rows_flagged.{name}'] = scan_dict
+            if flag_dict:
+                d.update(flag_dict)
+
+        except Exception as e:
+            LOG.info(f"Some information missing from SDBLFlagResults: {e}")
+            d = {}
+
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: SD baseline flagging summaries and QA scores."
+        ps1 = PipelineStatistic(name="sd_blflag_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class SDImagingResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for sd_imaging.
+
+    The extracted values are:
+        - QA scores
+    """
+    result_cls = SDImagingResults
+    child_cls = None
+    generating_task = SDImaging
+
+    def handle(self, result: SDImagingResults, context) -> list[tuple[str, PipelineStatistic]]:
+        val = self.calculate_value(result)
+        if not val:
+            return []
+        # For imaging, we may not have a single vis, so we need to handle it differently
+        # Try to get vis from context or result
+        vis = None
+        if hasattr(result, 'inputs') and 'vis' in result.inputs:
+            vis = result.inputs['vis']
+        elif hasattr(result, 'vislist') and result.vislist:
+            vis = result.vislist[0]
+        
+        if vis:
+            ps = self.create_stat(vis, val)
+            return ps
+        return []
+
+    def calculate_value(self, result: SDImagingResults) -> dict:
+        """
+        Extract values for pipeline statistics.
+
+        Args:
+            result: SDImagingResults object
+        
+        Returns:
+            dict[str, dict]
+        """
+        d = {}
+        return d
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: SD imaging QA scores."
+        ps1 = PipelineStatistic(name="sd_imaging_qa",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class SDRestoredataResultsStatsExtractor(ResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for sd_restoredata.
+
+    The extracted values are:
+        - the number of flagged and scanned rows after this task
+        - QA scores
+    """
+    result_cls = SDRestoreDataResults
+    child_cls = None
+    generating_task = SDRestoreData
+
+    def handle(self, result: SDRestoreDataResults, context) -> list[tuple[str, PipelineStatistic]]:
+        # For restoredata, we may have multiple sessions/mses
+        # Create stats for each session/ms combination
+        stats_list = []
+        try:
+            for session, mses in result.flagging_summaries.items():
+                for ms_name, ms in mses.items():
+                    session_val = {}
+                    for target_name, target in ms.items():
+                        if isinstance(target, dict):
+                            target_dict = {'num_rows_flagged': int(target['flagged'])}
+                            scan_dict = {}
+                            for scan_id, v in target['scan'].items():
+                                scan_dict[f'scan_{scan_id}'] = int(v['flagged'])
+                            if scan_dict:
+                                target_dict['scan'] = scan_dict
+                            session_val[f'target_{target_name}'] = target_dict
+                    
+                    if session_val:
+                        stats_list.extend(self.create_stat(ms_name, session_val))
+        except Exception as e:
+            LOG.info(f"Error processing SDRestoreDataResults: {e}")
+
+        return stats_list
+
+    def create_stat(self, vis, val) -> list[tuple[str, PipelineStatistic]]:
+        longdescription = "Added for pipeline statistics: SD restoredata flagging summaries and QA scores."
+        ps1 = PipelineStatistic(name="sd_restoredata_flagging",
+                                value=val,
+                                longdesc=longdescription,
+                                level=PipelineStatisticLevel.EB)
+        return [(vis, ps1)]
+
+
+class NRORestoredataResultsStatsExtractor(SDRestoredataResultsStatsExtractor):
+    """
+    Pipeline statistics extractor for hsdn_restoredata.
+
+    It extends SDRestoredataResultsStatsExtractor to use the same extraction logic.
+    """
+    result_cls = NRORestoreDataResults
+    child_cls = None
+    generating_task = NRORestoreData
+
+
+def _plain(value):
+    """Return a numpy scalar as the equivalent Python value, so json can write it; other values are unchanged."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _plain_sorted(values) -> list:
+    """Return the values as a sorted list of plain Python types, so json can write them in a consistent order."""
+    return sorted(_plain(v) for v in values)
+
+
+# The fields that identify a QA score within a stage. Used to create a key to sort QA scores.
+QA_KEY_FIELDS = ('metric_name', 'vis', 'sessions', 'scans', 'fields', 'spws', 'intents', 'ants', 'pols')
+
+# QA score data selection: stats file field name -> TargetDataSelection attribute
+# vis is used but handled separately
+_QA_SELECTION_FIELDS = {
+    'sessions': 'session',
+    'scans': 'scan',
+    'fields': 'field',
+    'spws': 'spw',
+    'intents': 'intent',
+    'ants': 'ant',
+    'pols': 'pol',
+}
+
+
+def extract_qa_score_regression(result: Results) -> list:
+    """Extract QA scores from a TaskResults object, package them into stats objects, and return them in a list.
+
+    Args:
+        result: TaskResults Object containing QA pool data to be processed.
+
+    Returns:
+        list of (stage number, QA score dict) tuples, one per QA score in the result's pool
+    """
+    # TODO: This approach adapts the regression test approach to json. A better solution may exist.
+
+    qa = []
+
+    # Iterate through each QA score in the result's pool
+    for qa_score in result.qa.pool:
+        individual_score_dict = {}
+
+        metric_score, score_value = qa_score.origin.metric_score, qa_score.score
+
+        # json cannot write numpy scalars such as np.float32 or np.int64
+        if isinstance(metric_score, np.generic):
+            metric_score = metric_score.item()
+        if isinstance(score_value, np.generic):
+            score_value = score_value.item()
+
+        individual_score_dict['metric_name'] = qa_score.origin.metric_name
+        individual_score_dict['metric'] = metric_score
+        individual_score_dict['score'] = score_value
+
+        applies_to = qa_score.applies_to
+        individual_score_dict['vis'] = sorted(os.path.basename(v) for v in applies_to.vis)
+        for field_name, selection_attr in _QA_SELECTION_FIELDS.items():
+            individual_score_dict[field_name] = _plain_sorted(getattr(applies_to, selection_attr))
+
+        qa.append((result.stage_number, individual_score_dict))
+
+    return qa
 
 
 def union(input: list, new: dict | list[dict]) -> list[dict]:
@@ -865,14 +1980,43 @@ def get_stats_from_results(context: Context, stats_collection: PipelineStatsColl
     """
     Gathers all possible pipeline statistics from results.
     """
+    mous = context.get_oussid()
+
     for results_proxy in context.results:
         results = results_proxy.read()
-        handle_results = registry.handle(results, context)
-        LOG.debug("Got stats from results: %s", handle_results)
-        for elt in handle_results:
-            for eb, stat in elt.items():
-                stats_collection.add_stat(stat, eb=eb, level=PipelineStatisticLevel.EB, mous=context.get_oussid())
-        LOG.debug("stats collection results so far: %s", stats_collection)
+        extracted = registry.handle(results, context)
+        LOG.debug("Got stats from results: %s", extracted)
+        for eb, stat in extracted:
+            stats_collection.add_stat(stat, eb=eb, level=stat.level, mous=mous)
+
+
+def _qa_sort_key(qa_entry: dict) -> str:
+    """Return a key to sort a QA score dict: its identity, then its score and metrics.
+
+    The key is JSON text so that values of different types (e.g. a metric of 'N/A', a float, a score of None)
+    can be compared.
+    """
+    key_values = [qa_entry[field] for field in QA_KEY_FIELDS] + [qa_entry['score'], qa_entry['metric']]
+    return json.dumps(key_values, default=str)
+
+
+def serialize_qa(context: Context) -> dict:
+    """Extract QA scores from all results and add to stages"""
+    qa_dict = {}
+    for results_proxy in context.results:
+        results = results_proxy.read()
+        if hasattr(results, 'qa') and results.qa and results.qa.pool:
+            qa_entries = extract_qa_score_regression(results)
+            for stage, qa in qa_entries:
+                if not qa_dict.get(stage):
+                    qa_dict[stage] = {"qa_scores": []}
+                qa_dict[stage]["qa_scores"].append(qa)
+
+    # Sort so the output doesn't depend on the order of the QA pool
+    for stage_qa in qa_dict.values():
+        stage_qa["qa_scores"].sort(key=_qa_sort_key)
+
+    return qa_dict
 
 
 # This is the main interface for generating statistics.
@@ -881,18 +2025,40 @@ def generate_stats(context: Context) -> dict:
     Gathers statistics from the context and results and returns a
     representation of them as a dict.
     """
-    # Gather context-based stats like project and pipeline run info
-    LOG.info("Gathering pipeline stats from context")
+    # These don't need to be in any particular order
+
+    # 1. Gather context-based stats like project and pipeline run info
+    LOG.info("Gathering pipeline stats from context...")
     stats_collection = get_stats_from_context(context)
 
-    # Gather stats from results objects
-    LOG.info("Getting pipeline stats from results")
+    # 2. Gather stats from results objects
+    LOG.info("Getting pipeline stats from results...")
     get_stats_from_results(context, stats_collection)
-    LOG.info("Adding stats from results to stats collection")
 
-    # Construct dictionary representation of all pipeline stats
-    LOG.info("Converting pipeline stats collection to dictionary")
+    # 3. Construct dictionary representation of all pipeline stats
+    LOG.info("Converting pipeline stats collection to dictionary...")
     final_dict = stats_collection.to_dict()
-    LOG.info("Returning final pipeline stats dictionary")
+
+    # 4. Serialize QA objects and add to pipeline stats file.
+    LOG.info("Serializing QA objects and adding to pipeline stats file...")
+    qa_dict = serialize_qa(context)
+    stage_dict = final_dict.setdefault("STAGE", {})
+    for stage, stage_qa in qa_dict.items():
+        stage_dict.setdefault(stage, {}).update(stage_qa)
+
+    LOG.info("Returning final pipeline stats dictionary...")
 
     return final_dict
+
+
+def write_stats_file(context: Context, filename: str) -> str:
+    """Generate the pipeline statistics for a run and write them to filename as JSON.
+
+    Returns:
+        The filename written.
+    """
+    stats = generate_stats(context)
+    LOG.info("Writing pipeline statistics to %s", filename)
+    with open(filename, 'w', encoding='utf-8') as f:
+        json.dump(stats, f, ensure_ascii=False, indent=4, sort_keys=True)
+    return filename
