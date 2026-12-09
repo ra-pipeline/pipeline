@@ -147,13 +147,12 @@ def calc_transmission(airmass: float, dry_opacity: float | NDArray,
         wet_opacity: The integrated zenith wet opacity.
 
     Returns:
-        The atmospheric transmission.
+        atmospheric transmission arrays per spectral window.
     """
-    return [np.exp(-airmass * (_dry + _wet))
-            for _dry, _wet in zip(dry_opacity, wet_opacity)]
+    return np.exp(-airmass * (dry_opacity + wet_opacity))
 
 
-def get_dry_opacity(at: atmosphere) -> NDArray:
+def get_dry_opacity(at: atmosphere) -> list[NDArray]:
     """
     Obtain the integrated zenith opacity of dry species.
 
@@ -162,8 +161,8 @@ def get_dry_opacity(at: atmosphere) -> NDArray:
             parameter settings.
 
     Returns:
-        An array of the zenith integrated opacity of dry species for each
-        channel of the first spectral window.
+        List of an array of the zenith integrated opacity of
+        dry species for each channel of each spectral window.
     """
     dry_opacity = []
     for i in range(at.getNumSpectralWindows()):
@@ -172,7 +171,7 @@ def get_dry_opacity(at: atmosphere) -> NDArray:
     return dry_opacity
 
 
-def get_wet_opacity(at: atmosphere) -> NDArray:
+def get_wet_opacity(at: atmosphere) -> list[NDArray]:
     """
     Obtain the integrated zenith opacity of wet species.
 
@@ -181,8 +180,8 @@ def get_wet_opacity(at: atmosphere) -> NDArray:
             parameter settings.
 
     Returns:
-        An array of the zenith integrated opacity of wet species for each
-        channel of the first spectral window.
+        List of an array of the zenith integrated opacity of wet species for each
+        channel of each spectral window.
     """
     wet_opacity = []
     for i in range(at.getNumSpectralWindows()):
@@ -213,21 +212,21 @@ def _test(pwv: float = 1.0, elevation: float = 45.0) -> NDArray:
     myqa = casa_tools.quanta
     init_at(myat)
     myat.setUserWH2O(myqa.quantity(pwv, 'mm'))
-    frequency = myqa.getvalue(myqa.convert(myat.getSpectralWindow(), 'GHz'))
+    frequency = [myqa.getvalue(myqa.convert(myat.getSpectralWindow(), 'GHz'))]
 
     airmass = calc_airmass(elevation)
 
-    dry_opacity = get_dry_opacity(myat)[0]
-    wet_opacity = get_wet_opacity(myat)[0]
-    transmission = calc_transmission(airmass, dry_opacity, wet_opacity)
+    dry_opacity = get_dry_opacity(myat)
+    wet_opacity = get_wet_opacity(myat)
+    transmission = [calc_transmission(airmass, dry_opacity[0], wet_opacity[0])]
 
     plot(frequency, dry_opacity, wet_opacity, transmission)
 
     return transmission
 
 
-def plot(frequency: NDArray, dry_opacity: NDArray,
-         wet_opacity: NDArray, transmission: NDArray):
+def plot(frequency: list[NDArray], dry_opacity: list[NDArray],
+         wet_opacity: list[NDArray], transmission: list[NDArray]):
     """
     Generate a plot of atmospheric transmission, wet and dry opacities.
 
@@ -242,27 +241,22 @@ def plot(frequency: NDArray, dry_opacity: NDArray,
     """
     plt.clf()
     a1 = plt.gcf().gca()
-    if frequency.ndim == 1:
-        plt.plot(frequency, dry_opacity, label='dry')
-        plt.plot(frequency, wet_opacity, label='wet')
-    else:
-        for i in range(frequency.shape[0]):
-            plt.plot(frequency[i], dry_opacity[i], label=f'dry spw {i}')
-            plt.plot(frequency[i], wet_opacity[i], label=f'wet spw {i}')
+    for i in range(len(frequency)):
+        plt.plot(frequency[i], dry_opacity[i], label=f'dry spw {i}')
+        plt.plot(frequency[i], wet_opacity[i], label=f'wet spw {i}')
     plt.legend(loc='upper left', bbox_to_anchor=(0., 0.5))
     a2 = a1.twinx()
     a2.yaxis.set_major_formatter(plt.NullFormatter())
     a2.yaxis.set_major_locator(plt.NullLocator())
     plt.gcf().sca(a2)
-    if frequency.ndim == 1:
-        plt.plot(frequency, transmission, 'm-')
-    else:
-        for i in range(frequency.shape[0]):
-            plt.plot(frequency[i], transmission[i], 'm-')
-    M = transmission.min()
+    for i in range(len(frequency)):
+        plt.plot(frequency[i], transmission[i], 'm-')
+    tmin = min(t.min() for t in transmission)
+    tmax = max(t.max() for t in transmission)
+    M = tmin
     Y = 0.8
     ymin = (M - Y) / (1.0 - Y)
-    ymax = transmission.max() + (1.0 - transmission.max()) * 0.1
+    ymax = tmax + (1.0 - tmax) * 0.1
     plt.ylim([ymin, ymax])
 
 
@@ -454,10 +448,18 @@ def get_transmission(vis: str, antenna_id: int = 0, spw_id: int = 0,
     """
     center_freq, nchan, resolution = get_spw_spec(vis, spw_id)
 
-    return get_transmission_for_range(vis, center_freq, nchan, resolution, antenna_id, doplot)
+    freqs, transmissions = get_transmission_for_range(vis, center_freq, nchan, resolution, antenna_id, doplot)
+    return freqs[0], transmissions[0]
 
 
-def get_transmission_for_range(vis: str, center_freq: float | list[float], nchan: int | list[int], resolution: float | list[float], antenna_id: int = 0, doplot: bool = False) -> tuple[NDArray, NDArray]:
+def get_transmission_for_range(
+        vis: str,
+        center_freq: float | list[float],
+        nchan: int | list[int],
+        resolution: float | list[float],
+        antenna_id: int = 0,
+        doplot: bool = False
+    ) -> tuple[list[NDArray], list[NDArray]]:
     """
     Calculate atmospheric transmission covering a range of frequency.
 
@@ -478,9 +480,9 @@ def get_transmission_for_range(vis: str, center_freq: float | list[float], nchan
         doplot: If True, plot the atmospheric transmission and opacities.
 
     Returns:
-        A tuple of 2 arrays. The first one is an array of frequencies in the
-        unit of GHz, and the other is the atmospheric transmission at each
-        frequency.
+        A tuple of 2 list of arrays. Contents of the first list item is
+        an array of frequencies in the unit of GHz, and the contents for
+        the second one is the atmospheric transmission at each frequency.
     """
     # first try computing elevation value from phasecenter
     # if it fails, inspect POINTING table
@@ -521,7 +523,10 @@ def get_transmission_for_range(vis: str, center_freq: float | list[float], nchan
     airmass = calc_airmass(elevation)
     dry_opacity = get_dry_opacity(myat)
     wet_opacity = get_wet_opacity(myat)
-    transmission = calc_transmission(airmass, dry_opacity, wet_opacity)
+    transmission = [
+        calc_transmission(airmass, d, w)
+        for d, w in zip(dry_opacity, wet_opacity)
+    ]
     frequency = [
         myqa.convert(myat.getSpectralWindow(i), "GHz")['value']
         for i in range(myat.getNumSpectralWindows())
