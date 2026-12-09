@@ -3,6 +3,9 @@ from __future__ import annotations
 import ast
 import gc
 import glob
+import json
+import math
+import numbers
 import os
 import re
 import shutil
@@ -14,7 +17,9 @@ import pytest
 from pipeline import environment, infrastructure, recipereducer
 from pipeline.infrastructure import casa_tools, executeppr, executevlappr, launcher, utils
 from pipeline.infrastructure.renderer import regression
+from pipeline.infrastructure import pipeline_statistics
 from pipeline.h.cli import cli as h_cli
+
 
 if TYPE_CHECKING:
     from typing import Any, Literal
@@ -88,6 +93,7 @@ class PipelineTester:
             output_dir: str | None = None,
             expectedoutput_file: str | None = None,
             expectedoutput_dir: str | None = None,
+            use_json: bool = True,
             ):
         """Initializes a PipelineTester instance.
 
@@ -103,6 +109,8 @@ class PipelineTester:
             output_dir: Path to the output directory. If `None`, it is derived using `visname` and/or `project_id`.
             expectedoutput_file: Path to a file defining the expected test output. Overrides `expectedoutput_dir` if set.
             expectedoutput_dir: Path to a directory containing expected output files. Ignored if `expectedoutput_file` is set.
+            use_json: If True, compare against pipeline stats json reference files (pipeline_stats_*.json) instead of
+                      *.results.txt files.
 
         Raises:
             ValueError: For `mode='regression'`, if neither `recipe` nor `ppr` is provided.
@@ -122,6 +130,7 @@ class PipelineTester:
         self.project_id = project_id
         self.input_dir = input_dir
         self.output_dir = output_dir
+        self.use_json = use_json
         self.expectedoutput_file = expectedoutput_file
         if output_dir:
             self.output_dir = output_dir
@@ -137,7 +146,10 @@ class PipelineTester:
             self.expectedoutput_dir = expectedoutput_dir
             # Find the reference file in expectedoutput_dir that matches the current CASA version and use that.
             if expectedoutput_dir:
-                reference_data_files = glob.glob(casa_tools.utils.resolve(expectedoutput_dir)+'/*.results.txt')
+                if use_json:
+                    reference_data_files = glob.glob(casa_tools.utils.resolve(expectedoutput_dir)+'/pipeline_stats_*.json')
+                else:
+                    reference_data_files = glob.glob(casa_tools.utils.resolve(expectedoutput_dir)+'/*.results.txt')
                 if reference_data_files:
                     self.expectedoutput_file = self._pick_results_file(reference_data_files=reference_data_files)
                     if self.expectedoutput_file:
@@ -145,7 +157,7 @@ class PipelineTester:
                     else:
                         LOG.warning(
                             "None of the reference files in %s match the current CASA/Pipeline version. This test will fail.",
-                            expectedoutput_dir
+                            reference_data_files
                             )
                 else:
                     LOG.warning("No reference files found in %s. This test will fail.", expectedoutput_dir)
@@ -301,6 +313,7 @@ class PipelineTester:
             telescope: Literal['alma', 'vla'] = 'alma',
             default_relative_tolerance: float = 1e-7,
             omp_num_threads: int | None = None,
+            use_json: bool | None = None,
             ) -> None:
         """
         Run test with recipereducer and compared to expected results.
@@ -314,6 +327,8 @@ class PipelineTester:
                              the default value of the current CASA session. An explicit setting could mitigate potential small
                              numerical difference from threading-sensitive CASA tasks (e.g. setjy/tclean, which relies
                              on the FFTW library).
+            use_json: Compare pipeline stats json files instead of *.results.txt files. Defaults to the value given
+                      when the PipelineTester was created.
 
         NOTE: Because a PL execution depends on global CASA states, only one test can run under
         a CASA process at the same. Therefore a parallelization based on process-forking might not work
@@ -324,6 +339,10 @@ class PipelineTester:
         # Run the Pipeline using cal+imag ALMA IF recipe
         # set datapath in ~/.casa/config.py, e.g. datapath = ['/users/jmasters/pl-testdata.git']
         input_vis = [casa_tools.utils.resolve(testinput) for testinput in self.testinput]
+
+        # Compare in the same format as the reference file chosen in __init__ unless overridden
+        if use_json is None:
+            use_json = self.use_json
 
         if not self.compare_only and omp_num_threads is not None:
             # optionally set OpenMP nthreads to a specified value.
@@ -355,12 +374,17 @@ class PipelineTester:
                     # Do sanity checks
                     self.__do_sanity_checks(context)
 
+                    if use_json:
+                        # Find (or generate) the pipeline stats file before copying the reference file
+                        # into the working directory, so the glob cannot pick up the reference file.
+                        new_file = self.__get_pipeline_stats_file(context)
+                    else:
+                        # Get new results
+                        new_results = self.__get_results_of_from_current_context(context)
+
                     # Copy the reference results file to current working directory for record
                     if self.expectedoutput_file and os.path.exists(self.expectedoutput_file):
                         shutil.copyfile(self.expectedoutput_file, os.path.basename(self.expectedoutput_file))
-
-                    # Get new results
-                    new_results = self.__get_results_of_from_current_context(context)
                 finally:
                     # Release context before _cleanup()'s gc.collect() so the cyclic
                     # Context → ResultsProxy → Context chain is actually collectable.
@@ -368,17 +392,18 @@ class PipelineTester:
                     # local variable and cannot free the cycle (PIPE-3061).
                     del context
 
-                # new results file path
-                if self.mode == 'component':
-                    new_file = f'{self.output_dir}.NEW.results.txt'
-                else:
-                    new_file = f'{self.visname[0]}.NEW.results.txt'
+                if not use_json:
+                    # new results file path
+                    if self.mode == 'component':
+                        new_file = f'{self.output_dir}.NEW.results.txt'
+                    else:
+                        new_file = f'{self.visname[0]}.NEW.results.txt'
 
-                # Store new results in a file
-                self.__save_new_results_to(new_file, new_results)
+                    # Store new results in a file
+                    self.__save_new_results_to(new_file, new_results)
 
                 # Compare new results with expected results
-                self.__compare_results(new_file, default_relative_tolerance)
+                self.__compare_results(new_file, default_relative_tolerance, use_json=use_json)
 
         finally:
             # clean up if requested
@@ -388,7 +413,7 @@ class PipelineTester:
         if not self.compare_only and omp_num_threads is not None:
             casa_tools.casalog.ompSetNumThreads(default_nthreads)
 
-    def __compare_results(self, new_file: str, relative_tolerance: float) -> None:
+    def __compare_results(self, new_file: str, relative_tolerance: float, use_json: bool = True) -> None:
         """
         Compare results between new one loaded from file and old one.
 
@@ -396,6 +421,12 @@ class PipelineTester:
             new_file : file path of new results
             relative_tolerance : relative tolerance of output value
         """
+        if not use_json:
+            self.__compare_reference_txt(new_file, relative_tolerance)
+        else:
+            self.__compare_reference_json(new_file, relative_tolerance)
+
+    def __compare_reference_txt(self, new_file: str, relative_tolerance: float) -> None:
         with open(self.expectedoutput_file) as expected_fd, open(new_file) as new_fd:
             expected_results = expected_fd.readlines()
             new_results = new_fd.readlines()
@@ -439,6 +470,102 @@ class PipelineTester:
                 errors.append(summary_str)
                 pytest.fail("Failed to match {0} result value{1} within tolerance{1} :\n{2}".format(
                     n_errors, '' if n_errors == 1 else 's', '\n'.join(errors)), pytrace=True)
+
+    def __compare_reference_json(self, new_file, relative_tolerance=1e-6):
+        # Compare two pipeline stats json files.
+        def _is_numeric(value):
+            return isinstance(value, numbers.Number)
+
+        def _should_skip(path):
+            # Run-dependent values: skip wherever they appear in the file.
+            skip_keys = {"stats_file_creation_date", "stage_duration", "total_time"}
+            return bool(path) and path[-1] in skip_keys
+
+        def _compare_values(ref_val, cur_val, path, errors):
+            if _should_skip(path):
+                return
+
+            if _is_numeric(ref_val) and _is_numeric(cur_val):
+                if not math.isclose(ref_val, cur_val, rel_tol=relative_tolerance, abs_tol=relative_tolerance):
+                    errors.append(
+                        f"Value mismatch at {'.'.join(path)}: values differ by > a relative difference of "
+                        f"{relative_tolerance}\n\texpected: {ref_val}, new: {cur_val}"
+                    )
+                return
+
+            if isinstance(ref_val, dict) and isinstance(cur_val, dict):
+                _compare_dicts(ref_val, cur_val, path, errors)
+                return
+
+            if isinstance(ref_val, list) and isinstance(cur_val, list):
+                if len(ref_val) != len(cur_val):
+                    errors.append(
+                        f"List length mismatch at {'.'.join(path)}: expected {len(ref_val)}, got {len(cur_val)}"
+                    )
+                    return
+                for idx, (ref_item, cur_item) in enumerate(zip(ref_val, cur_val)):
+                    _compare_values(ref_item, cur_item, path + [str(idx)], errors)
+                return
+
+            if ref_val != cur_val:
+                errors.append(
+                    f"Value mismatch at {'.'.join(path)}: expected {ref_val}, got {cur_val}"
+                )
+
+        def _compare_dicts(ref_dict, cur_dict, path, errors):
+            ref_keys = set(ref_dict.keys())
+            cur_keys = set(cur_dict.keys())
+
+            missing_keys = ref_keys - cur_keys
+            extra_keys = cur_keys - ref_keys
+
+            for key in sorted(missing_keys):
+                if not _should_skip(path + [key]):
+                    errors.append(f"Missing key at {'.'.join(path + [key])}")
+
+            for key in sorted(extra_keys):
+                if not _should_skip(path + [key]):
+                    errors.append(f"Unexpected key at {'.'.join(path + [key])}")
+
+            for key in sorted(ref_keys & cur_keys):
+                _compare_values(ref_dict[key], cur_dict[key], path + [key], errors)
+
+        with open(self.expectedoutput_file, 'r') as reference_json, open(new_file, 'r') as current_json:
+            reference_dict = json.load(reference_json)
+            current_dict = json.load(current_json)
+
+        errors = []
+        _compare_dicts(reference_dict, current_dict, [], errors)
+
+        if errors:
+            for err in errors:
+                LOG.error(err)
+            pytest.fail(
+                "JSON regression comparison failed:\n{}".format("\n".join(errors)),
+                pytrace=True,
+            )
+
+    def __get_pipeline_stats_file(self, context: Context) -> str:
+        """
+        Get the path to the pipeline stats file, generating one from the context if none was exported.
+
+        Args:
+            context: the already-loaded pipeline context
+
+        Returns:
+            path to the pipeline stats file
+        """
+        # glob to find the pipeline stats file which has the form pipeline_stats_*.json
+        pipeline_stats_files = glob.glob('pipeline_stats_*.json')
+        if len(pipeline_stats_files) != 0:
+            pipeline_stats_file = pipeline_stats_files[0]
+        else:
+            pipeline_stats = pipeline_statistics.generate_stats(context)
+            with open('pipeline_stats_testing.json', 'w') as f:
+                json.dump(pipeline_stats, f, ensure_ascii=False, indent=4, sort_keys=True)
+            pipeline_stats_file = 'pipeline_stats_testing.json'
+        LOG.info("Using %s for the current results json file", pipeline_stats_file)
+        return pipeline_stats_file
 
     def __save_new_results_to(self, new_file: str, new_results: list[str]) -> None:
         """
