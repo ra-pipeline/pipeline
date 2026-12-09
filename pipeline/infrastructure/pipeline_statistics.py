@@ -8,6 +8,7 @@ import enum
 import json
 import os
 import re
+import traceback
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,6 +20,7 @@ from pipeline import environment
 from pipeline.domain import measures
 from pipeline.domain.datatype import DataType
 from pipeline.domain.measures import FluxDensityUnits
+from pipeline.infrastructure.taskregistry import task_registry
 from pipeline.h.tasks.applycal.applycal import ApplycalResults
 from pipeline.h.tasks.common import flagging_renderer_utils as flagutils
 from pipeline.h.tasks.common.commonfluxresults import FluxCalibrationResults
@@ -159,6 +161,8 @@ class PipelineStatsCollection:
         self.stats_collection_eb = {}
         self.stats_collection_spw = {}
         self.stats_collection_source = {}
+        # Stores failed extractor calls to write to the header of the stats file
+        self.errors = []
 
     def add_stat(self, stat: PipelineStatistic, level: PipelineStatisticLevel,
                  mous: str = None, source: str = None, eb: str = None, spw: str = None):
@@ -254,6 +258,7 @@ class PipelineStatsCollection:
 
         # Generate and append a header with information about statistics file version and date created
         version_dict = _generate_header()
+        version_dict['errors'] = self.errors
         final_dict['header'] = version_dict
 
         return final_dict
@@ -804,9 +809,11 @@ class StatsExtractorRegistry:
         LOG.debug('Registering {} as new pipeline stats handler for {}'.format(handler.__class__.__name__, s))
         self.__handlers.append(handler)
 
-    def handle(self, result: Results | ResultsList, context=None):
+    def handle(self, result: Results | ResultsList, context=None, errors: list | None = None):
         """
         Extract values from corresponding StatsExtractor object of Result object.
+
+        An extractor that raises is skipped. If errors is given, the failure is appended to it.
         """
         if not self.__plugins_loaded:
             for plugin_class in regression.get_all_subclasses(ResultsStatsExtractor):
@@ -821,7 +828,7 @@ class StatsExtractorRegistry:
             for r in result:
                 LOG.info("Extracting stats for {}".format(r.__class__.__name__))
                 LOG.info("Descending... calling self with result: {}".format(r))
-                d = self.handle(r, context)
+                d = self.handle(r, context, errors)
                 extracted = union(extracted, d)
 
         # process the group-level results.
@@ -829,10 +836,34 @@ class StatsExtractorRegistry:
             if handler.is_handler_for(result):
                 LOG.info('{} extracting stats results for {}'.format(handler.__class__.__name__,
                                                                            result.__class__.__name__))
-                d = handler.handle(result, context)
+                try:
+                    d = handler.handle(result, context)
+                except Exception as e:
+                    error = {
+                        'stage': getattr(result, 'stage_number', None),
+                        'task': _cli_task_name(result),
+                        'extractor': handler.__class__.__name__,
+                        'error': f'{type(e).__name__}: {e}',
+                    }
+                    LOG.warning('Pipeline stats extractor failed, its statistics are skipped: %s', error)
+                    LOG.debug(traceback.format_exc())
+                    if errors is not None:
+                        errors.append(error)
+                    continue
                 extracted = union(extracted, d)
 
         return extracted
+
+
+def _cli_task_name(result: Results) -> str | None:
+    """Return the CLI name of the task that produced result (e.g. 'hifa_gfluxscale'), else its class name."""
+    task_cls = getattr(result, 'task', None)
+    if task_cls is None:
+        return None
+    try:
+        return task_registry.get_casa_task(task_cls)
+    except KeyError:
+        return task_cls.__name__
 
 
 # default StatsExtractorRegistry initialization
@@ -1984,7 +2015,7 @@ def get_stats_from_results(context: Context, stats_collection: PipelineStatsColl
 
     for results_proxy in context.results:
         results = results_proxy.read()
-        extracted = registry.handle(results, context)
+        extracted = registry.handle(results, context, stats_collection.errors)
         LOG.debug("Got stats from results: %s", extracted)
         for eb, stat in extracted:
             stats_collection.add_stat(stat, eb=eb, level=stat.level, mous=mous)
