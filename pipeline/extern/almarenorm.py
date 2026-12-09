@@ -134,10 +134,11 @@ def alma_renorm(vis: str, spw: List[int], create_cal_table: bool, threshold: Uni
             up the SpWs, e.g. 120e6 
         caltable: Name of the caltable that renorm will create and write
             results to. 
-        fill_cal_table: also write unity (1.0) solutions for target/SpW
-            combinations that need no correction, including TDM SpWs (True), or
-            only solutions for those that exceed the threshold (False, default).
-            Only used when create_cal_table is True.
+        fill_cal_table: if False (default), only write solutions for
+            target/SpW combinations above the threshold; if True, also write
+            unity (1.0) solutions for combinations that do not need
+            correction, including TDM SpWs. Only used when create_cal_table
+            is True.
 
     Returns: 8-tuple containing:
         - boolean declaring whether data are all TDM

@@ -148,12 +148,11 @@ class RenormInputs(vdp.StandardInputs):
 
                 Default: ``None`` (equivalent to ``antomatic``)
 
-            fillcaltable: Boolean to select whether the renormalization cal table also
-                holds unity (1.0) solutions for target/spectral window combinations
-                that need no correction, including TDM windows (True), or only
+            fillcaltable: If False (default), the renormalization cal table only holds
                 solutions for target/spectral window combinations where some field or
-                scan exceeds ``threshold`` (False, default). Only has an effect when
-                ``createcaltable=True``.
+                scan exceeds ``threshold``. If True, it also holds unity (1.0) solutions
+                for combinations that need no correction, including TDM windows. Only
+                has an effect when ``createcaltable=True``.
 
                 Example: ``fillcaltable=True``
 
