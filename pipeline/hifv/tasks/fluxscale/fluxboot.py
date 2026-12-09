@@ -466,13 +466,12 @@ class Fluxboot(basetask.StandardTaskTemplate):
                (nfldobj == 3 and 'POINTING' in fieldobj[0].intents and 'SYSTEM_CONFIGURATION' in fieldobj[0].intents and 'UNSPECIFIED#UNSPECIFIED' in fieldobj[0].intents) or \
                (nfldobj > 1 and 'POINTING' in fieldobj[0].intents and 'TARGET' in fieldobj[0].intents and
                     not any(intent in ['PHASE', 'BANDPASS'] for intent in fieldobj[0].intents)):
-
-                LOG.warning("Field {!s}: {!s}, "
-                            "has intents {!s}. Due to POINTING/SYS_CONFIG intents, "
-                            "it is not used in the "
-                            "fluxscale() transfer keyword.".format(field, fieldobj[0].name, fieldobj[0].intents))
-            else:
-                calfieldlist.append(field)
+                LOG.info("Field {!s}: {!s}, "
+                         "has intents {!s}. Due to POINTING/SYS_CONFIG intents, "
+                         "it is not used in the "
+                         "fluxscale() transfer keyword.".format(field, fieldobj[0].name, fieldobj[0].intents))
+                continue
+            calfieldlist.append(field)
 
         fluxscale_result = []
 
