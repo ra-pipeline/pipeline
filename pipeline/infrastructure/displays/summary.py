@@ -1457,7 +1457,8 @@ class SpwIdVsFreqChart:
         # 3. Frequency vs. ATM transmission
         # PIPE-3294: limit number of data points to 4000 per LO tuning
         frequency_ranges = []
-        if self.context.project_summary.telescope == "ALMA":
+        lo_freq_available_to_all_spws = np.all([spw.freq_lo is not None for spw in scan_spws.values()])
+        if self.context.project_summary.telescope == "ALMA" and lo_freq_available_to_all_spws:
             # PIPE-3294: cover IF coverage only
             lo_frequencies = set()
             for spwid_list in spw_groups:
