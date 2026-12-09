@@ -6,6 +6,7 @@ import math
 import operator
 import os
 import shutil
+import time
 from typing import TYPE_CHECKING
 
 import matplotlib
@@ -1393,6 +1394,7 @@ class SpwIdVsFreqChart:
             Plot object
             Note that it returns None if no TARGET scans found in MS
         """
+        start_time = time.perf_counter()
         filename = self.inputs.output
         ms = self.inputs.ms
         origin_filename = filename.replace(ms.basename, ms.origin_ms)
@@ -1538,6 +1540,10 @@ class SpwIdVsFreqChart:
         ax_atm.yaxis.set_major_formatter(ticker.FuncFormatter(lambda t, pos: '{}%'.format(int(t * 100))))
         ax_atm.yaxis.tick_right()
         fig.savefig(filename)
+
+        end_time = time.perf_counter()
+        LOG.debug("Frequency coverage plot generated in %.2f seconds.", end_time - start_time)
+
         return self._get_plot_object()
 
     def _get_plot_object(self) -> logger.Plot:
