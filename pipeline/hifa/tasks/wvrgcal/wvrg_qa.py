@@ -183,6 +183,7 @@ def calculate_phase_rms(context, gaintable, qa_intent):
                 antenna1 = sb.getcol('ANTENNA1')
                 antennas = set(antenna1)
                 timecol = sb.getcol('TIME')
+                scancol = sb.getcol('SCAN_NUMBER')
 
                 # Are there any times.
                 times = sorted(set(timecol))
@@ -198,26 +199,22 @@ def calculate_phase_rms(context, gaintable, qa_intent):
                 # PIPE-406
                 # Produce a list of arrays containing the indicies of each - in order - solution
                 # from the gain table. The indices are establised on a per scan basis by
-                # extracting the solutions and counting them. As this process loops over
+                # extracting the solutions times and counting them. As this process loops over
                 # gaintables and computes the "phase metric" per scan, there cannot be 
                 # any miss matching between tables. Flags (per solution) caused by the gaincal process
-                # are filtered (not counted in as indicies for respective scans) while any
+                # are filtered (not counted as indicies for respective scans) while any
                 # scan flagging happens at an MS level, so any gaintables producted from that
                 # MS will not have the flagged scan filled, and thus nothing is counted.
                 scan_chunks = []
+                endscan = 0 # used to append scan index when adding scans
                 LOG.info('Assessing scans in the gaintable to compute phase RMS')
                 for scan_use in intent_scans:
-                    with casa_tools.TableReader(gaintable) as tablescan:
-                        sb_perscan = tablescan.query('SCAN_NUMBER in %s' % str(scan_use))
-                        timecol_perscan = sb_perscan.getcol('TIME')
-                    times_perscan = np.array(sorted(set(timecol_perscan)))
+                    times_perscan = np.unique(timecol[scancol == int(scan_use)])
+                    n_times = len(times_perscan)
                     # Robust to flagged scans in the MS as these are not in the gaintable. Do not count.
-                    if len(times_perscan) > 0:
-                        if len(scan_chunks) > 0 :
-                            # Count up from the last filled solution 
-                            scan_chunks.append(np.array(range(len(times_perscan)))+scan_chunks[-1][-1]+1)
-                        else:
-                            scan_chunks.append(np.array(range(len(times_perscan))))                
+                    if n_times>0:
+                        scan_chunks.append(np.arange(n_times) + endscan)
+                        endscan +=n_times
                 
                 # to eliminate the effect of the refant on the results 
                 # (i.e. phase rms of refant is always 0) we first
