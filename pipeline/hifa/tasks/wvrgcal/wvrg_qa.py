@@ -134,7 +134,7 @@ def calculate_view(context, nowvrtable, withwvrtable, result, qa_intent):
         # simply add a bool again for 'good' phase rms
         # define this as <1 radian over all the data averaged
         # here just return the values for both, do logic for score elsewhere
-        LOG.info('phase rms is : '+str(perhi))
+        LOG.info('phase rms ('+v.intent+') is : '+str(perhi))
         if v.intent == 'PHASE' and perhi_nowvr < 57.1:
             PHgood = True
         elif v.intent == 'BANDPASS' and perhi_nowvr < 57.1:
@@ -183,6 +183,7 @@ def calculate_phase_rms(context, gaintable, qa_intent):
                 antenna1 = sb.getcol('ANTENNA1')
                 antennas = set(antenna1)
                 timecol = sb.getcol('TIME')
+                scancol = sb.getcol('SCAN_NUMBER')
 
                 # Are there any times.
                 times = sorted(set(timecol))
@@ -191,16 +192,30 @@ def calculate_phase_rms(context, gaintable, qa_intent):
                     continue
                 times = np.array(times)
 
-                # look for continuously sampled chunks of data. Sometimes
-                # there are small gaps of 10-15 sec within lengths of data
-                # that we want to regard as continuous, so make the minimum
-                # 'gap' larger than this.
-                time_chunks = findchunks(times, gap_time=30.0)
-
                 cparam = sb.getcol('CPARAM')
                 flag = sb.getcol('FLAG')
                 rows = np.arange(sb.nrows())
 
+                # PIPE-406
+                # Produce a list of arrays containing the indicies of each - in order - solution
+                # from the gain table. The indices are establised on a per scan basis by
+                # extracting the solutions times and counting them. As this process loops over
+                # gaintables and computes the "phase metric" per scan, there cannot be 
+                # any miss matching between tables. Flags (per solution) caused by the gaincal process
+                # are filtered (not counted as indicies for respective scans) while any
+                # scan flagging happens at an MS level, so any gaintables producted from that
+                # MS will not have the flagged scan filled, and thus nothing is counted.
+                scan_chunks = []
+                endscan = 0 # used to append scan index when adding scans
+                LOG.info('Assessing scans in the gaintable to compute phase RMS')
+                for scan_use in intent_scans:
+                    times_perscan = np.unique(timecol[scancol == int(scan_use)])
+                    n_times = len(times_perscan)
+                    # Robust to flagged scans in the MS as these are not in the gaintable. Do not count.
+                    if n_times>0:
+                        scan_chunks.append(np.arange(n_times) + endscan)
+                        endscan +=n_times
+                
                 # to eliminate the effect of the refant on the results 
                 # (i.e. phase rms of refant is always 0) we first
                 # construct 8 versions of the gain table with the entries
@@ -254,9 +269,9 @@ def calculate_phase_rms(context, gaintable, qa_intent):
 
                 # now calculate the phase rms views
                 for spwid in spwids:
-                    data = np.zeros([max(antennas)+1, len(time_chunks)])
-                    data_flag = np.ones([max(antennas)+1, len(time_chunks)], bool)
-                    chunk_base_times = np.zeros([len(time_chunks)])
+                    data = np.zeros([max(antennas)+1, len(scan_chunks)])
+                    data_flag = np.ones([max(antennas)+1, len(scan_chunks)], bool)
+                    chunk_base_times = np.zeros([len(scan_chunks)])
 
                     for antenna in antennas:
                         selected_rows = rows[(spectral_window_id == spwid)
@@ -264,7 +279,7 @@ def calculate_phase_rms(context, gaintable, qa_intent):
 
                         gain_times = timecol[selected_rows]
 
-                        for i, chunk in enumerate(time_chunks):
+                        for i, chunk in enumerate(scan_chunks):
                             chunk_start = times[chunk[0]] - 0.1
                             chunk_end = times[chunk[-1]] + 0.1
                             chunk_select = \
@@ -347,28 +362,3 @@ def calculate_phase_rms(context, gaintable, qa_intent):
     finally:
         np.seterr(**olderr)
 
-
-def findchunks(times, gap_time):
-    """Return a list of arrays, each containing the indices of a chunk
-    of data i.e. a sequence of equally spaced measurements separated
-    from other chunks by larger time gaps.
-
-    Keyword arguments:
-    times    -- Numeric array of times at which the measurements
-                were taken.
-    gap_time -- Minimum gap that signifies a 'gap'.
-    """
-    difference = times[1:] - times[:-1]
-    median_diff = np.median(difference)
-    gap_diff = max(1.5 * median_diff, gap_time)
-
-    chunks = []
-    chunk = [0]
-    for i in np.arange(len(difference)):
-        if difference[i] < gap_diff:
-            chunk.append(i+1)
-        else:
-            chunks.append(np.array(chunk))
-            chunk = [i+1]
-    chunks.append(np.array(chunk))
-    return chunks
