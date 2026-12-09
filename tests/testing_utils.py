@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import collections
 import gc
 import glob
 import json
@@ -521,6 +522,9 @@ class PipelineTester:
                 return
 
             if isinstance(ref_val, list) and isinstance(cur_val, list):
+                if path and path[-1] == 'qa_scores':
+                    _compare_qa_scores(ref_val, cur_val, path, errors)
+                    return
                 if len(ref_val) != len(cur_val):
                     errors.append(
                         f"List length mismatch at {'.'.join(path)}: expected {len(ref_val)}, got {len(cur_val)}"
@@ -552,6 +556,37 @@ class PipelineTester:
 
             for key in sorted(ref_keys & cur_keys):
                 _compare_values(ref_dict[key], cur_dict[key], path + [key], errors)
+
+        def _qa_key(qa_entry):
+            return json.dumps([qa_entry.get(field) for field in pipeline_statistics.QA_KEY_FIELDS])
+
+        def _qa_value_key(qa_entry):
+            return json.dumps([qa_entry.get('score'), qa_entry.get('metric')])
+
+        def _compare_qa_scores(ref_scores, cur_scores, path, errors):
+            # Match QA scores by their QA_KEY_FIELDS instead of their position in the list.
+            ref_groups = collections.defaultdict(list)
+            cur_groups = collections.defaultdict(list)
+            for entry in ref_scores:
+                ref_groups[_qa_key(entry)].append(entry)
+            for entry in cur_scores:
+                cur_groups[_qa_key(entry)].append(entry)
+
+            location = '.'.join(path)
+            for qa_key in sorted(ref_groups.keys() | cur_groups.keys()):
+                # Scores with the same key can only be paired in order, so sort them by value
+                ref_group = sorted(ref_groups[qa_key], key=_qa_value_key)
+                cur_group = sorted(cur_groups[qa_key], key=_qa_value_key)
+                if len(ref_group) > 1 or len(cur_group) > 1:
+                    LOG.warning("Ambiguous QA scores at %s: %d reference and %d new scores share the key %s",
+                                location, len(ref_group), len(cur_group), qa_key)
+
+                for ref_entry, cur_entry in zip(ref_group, cur_group):
+                    _compare_values(ref_entry, cur_entry, path + [qa_key], errors)
+                for _ in ref_group[len(cur_group):]:
+                    errors.append(f"Missing QA score at {location}: {qa_key}")
+                for _ in cur_group[len(ref_group):]:
+                    errors.append(f"Unexpected QA score at {location}: {qa_key}")
 
         with open(self.expectedoutput_file, 'r') as reference_json, open(new_file, 'r') as current_json:
             reference_dict = json.load(reference_json)
