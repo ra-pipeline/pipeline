@@ -121,6 +121,9 @@ def check_service() -> tuple[str, str | None]:
     except Exception:
         LOG.warning('Unable to execute initial test query with primary flux service.')
         LOG.debug(traceback.format_exc())
+        if backup_flux_url == flux_url:
+            LOG.warning('Proceeding without using the online flux catalog service.')
+            return 'FAIL', None
         try:
             LOG.info('Attempting test query at backup flux service: %s', backup_flux_url)
             fluxservice(backup_flux_url, TEST_OBS_TIME, TEST_FREQ_HZ, TEST_SOURCENAME)
@@ -314,6 +317,8 @@ def fluxservice(
                 content = response.read()
             break
         except (OSError, IncompleteRead) as e:
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()
             retryable = not isinstance(e, urllib.error.HTTPError) or e.code in RETRYABLE_HTTP_CODES
             reason = e.reason if isinstance(e, urllib.error.URLError) else e
             if isinstance(reason, ssl.SSLCertVerificationError):
@@ -322,8 +327,6 @@ def fluxservice(
                 LOG.warning('Problem contacting flux service at: <a href="%s">%s</a>', url, url)
                 raise
 
-            if isinstance(e, urllib.error.HTTPError):
-                e.close()
             delay = retry_delay * (2**attempt)
             LOG.warning('Query attempt %d failed: %s. Retrying in %.1fs...', attempt + 1, e, delay)
             time.sleep(delay)

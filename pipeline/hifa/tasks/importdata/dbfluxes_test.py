@@ -255,6 +255,19 @@ def test_check_service_both_fail():
     assert mock_fs.call_count == 2
 
 
+def test_check_service_does_not_repeat_identical_endpoints() -> None:
+    """Skip the backup probe when the configured backup URL matches the primary."""
+    with (
+        mock.patch.object(dbfluxes, 'get_flux_urls', return_value=(PRIMARY_URL, PRIMARY_URL)),
+        mock.patch.object(dbfluxes, 'fluxservice', side_effect=OSError('Service unreachable')) as mock_fs,
+    ):
+        status, url = dbfluxes.check_service()
+
+    assert status == 'FAIL'
+    assert url is None
+    mock_fs.assert_called_once()
+
+
 def test_add_catalogue_fluxes_uses_service_url_without_probe():
     """Test use of the supplied service URL without an additional probe."""
     ms = mock.Mock()
@@ -343,7 +356,7 @@ def test_fluxservice_retries_only_transient_http_errors(status: int) -> None:
                 dbfluxes.fluxservice(PRIMARY_URL, dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc')
             assert urlopen.call_count == 1
             sleep.assert_not_called()
-    error.close()
+            assert error_body.closed
 
 
 @pytest.mark.parametrize('wrapped', [False, True])
