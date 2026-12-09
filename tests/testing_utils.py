@@ -500,7 +500,7 @@ class PipelineTester:
 
         def _should_skip(path):
             # Run-dependent values: skip wherever they appear in the file.
-            skip_keys = {"stats_file_creation_date", "stage_duration", "total_time"}
+            skip_keys = {"stats_file_creation_date", "stage_duration", "total_time", "pipeline_version", "casa_version"}
             return bool(path) and path[-1] in skip_keys
 
         def _compare_values(ref_val, cur_val, path, errors):
@@ -508,7 +508,8 @@ class PipelineTester:
                 return
 
             if _is_numeric(ref_val) and _is_numeric(cur_val):
-                if not math.isclose(ref_val, cur_val, rel_tol=relative_tolerance, abs_tol=relative_tolerance):
+                # abs_tol matches the pytest.approx default used by the .txt comparison
+                if not math.isclose(ref_val, cur_val, rel_tol=relative_tolerance, abs_tol=1e-12):
                     errors.append(
                         f"Value mismatch at {'.'.join(path)}: values differ by > a relative difference of "
                         f"{relative_tolerance}\n\texpected: {ref_val}, new: {cur_val}"
