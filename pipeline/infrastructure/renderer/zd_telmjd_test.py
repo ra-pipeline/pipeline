@@ -154,7 +154,7 @@ _TELMJDS = [
 ]
 
 
-_ZD_LEVEL_TOL = 1e-4  # deg, absorbs the constant offset a data refresh adds
+_ZD_LEVEL_TOL = 1e-6  # deg, absorbs the constant offset a data refresh adds
 _ZD_PATTERN_TOL = 1e-7  # deg, checks the shape after the offset is removed
 _MEASURES_FP = '60ece9bd21e01000'  # fingerprint of the data these values came from
 
@@ -245,11 +245,18 @@ class TestZdSeriesChecks:
 
     def test_uniform_shift_keeps_the_pattern(self):
         """A refresh that moves every value alike passes the pattern check."""
-        actual = [v + 1e-6 for v in _ZDS]
+        actual = [v + 1e-7 for v in _ZDS]
         offset, residual = _level_and_pattern(actual, _ZDS)
-        assert offset == pytest.approx(1e-6, abs=1e-12), offset
+        assert offset == pytest.approx(1e-7, abs=1e-12), offset
         assert residual < _ZD_PATTERN_TOL, residual
         assert abs(offset) < _ZD_LEVEL_TOL, offset
+
+    def test_timing_offset_breaks_the_level(self):
+        """Timestamps off by 0.1 s move every value by about 4e-5 deg and fail the level check."""
+        actual = [v + 4e-5 for v in _ZDS]
+        offset, residual = _level_and_pattern(actual, _ZDS)
+        assert abs(offset) > _ZD_LEVEL_TOL, offset
+        assert residual < _ZD_PATTERN_TOL, residual
 
     def test_adjacent_swap_breaks_the_pattern(self):
         """Two values paired with the wrong timestamps fail the pattern check."""
