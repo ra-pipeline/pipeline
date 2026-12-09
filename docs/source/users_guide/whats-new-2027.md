@@ -21,11 +21,6 @@ section below with `{jira}` and API role references.
 *(not weblog or QA - see {ref}`IF weblog/QA <if-weblog-qa-2027>` for score/plot changes
 to these same tasks)*
 
-- {func}`~pipeline.hifa_cli.hifa_importdata` TARGET to PHASE and CHECK to PHASE separation
-  angle weblog table will combine the plots in the last column if each MS in chronological
-  is identical to the preceeding MS.
-  
-
 - **Band-to-Band improvements.** The {func}`~pipeline.hifa.cli.hifa_diffgaincal`
    stage will now trigger `combine='spw'` when great or equal to half of the
    scans from any spectral window are fully flagged. *Ticket: {jira}`PIPE-3301`.*
@@ -52,8 +47,10 @@ to these same tasks)*
 
 ## IF weblog and QA changes
 
-- *No entries yet.*
-
+- {func}`~pipeline.hifa.cli.hifa_importdata` TARGET to PHASE and CHECK to PHASE separation
+  angle weblog table will combine the plots in the last column if each MS in chronological
+  is identical to the preceeding MS.
+  
 ---
 
 (sd-weblog-qa-2027)=
