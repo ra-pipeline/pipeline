@@ -175,7 +175,10 @@ _MEASURES_FP = '60ece9bd21e01000'  # fingerprint of the data these values came f
 
 
 def _level_and_pattern(actual, expected):
-    """Return the median level offset and the largest pattern residual, in degrees."""
+    """Return the median level offset and the largest pattern residual, in degrees.
+
+    The median keeps one bad value from moving the level, so that value shows up in the pattern only.
+    """
     diffs = np.asarray(actual, dtype=float) - np.asarray(expected, dtype=float)
     offset = float(np.median(diffs))
     return offset, float(np.max(np.abs(diffs - offset)))
