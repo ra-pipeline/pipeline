@@ -1905,6 +1905,9 @@ def _plain_sorted(values) -> list:
     return sorted(_plain(v) for v in values)
 
 
+# The fields that identify a QA score within a stage. Used to create a key to sort QA scores.
+QA_KEY_FIELDS = ('metric_name', 'vis', 'sessions', 'scans', 'fields', 'spws', 'intents', 'ants', 'pols')
+
 # QA score data selection: stats file field name -> TargetDataSelection attribute
 # vis is used but handled separately
 _QA_SELECTION_FIELDS = {
@@ -1988,12 +1991,12 @@ def get_stats_from_results(context: Context, stats_collection: PipelineStatsColl
 
 
 def _qa_sort_key(qa_entry: dict) -> str:
-    """Return a sort key for a QA score dict: its identity, then its score and metric to order exact duplicates.
+    """Return a key to sort a QA score dict: its identity, then its score and metrics.
 
-    The key is JSON text so that values of different types (e.g. a metric of 'N/A' or a float, a score of None)
-    can always be compared.
+    The key is JSON text so that values of different types (e.g. a metric of 'N/A', a float, a score of None)
+    can be compared.
     """
-    key_values = [qa_entry[field] for field in QA_IDENTITY_FIELDS] + [qa_entry['score'], qa_entry['metric']]
+    key_values = [qa_entry[field] for field in QA_KEY_FIELDS] + [qa_entry['score'], qa_entry['metric']]
     return json.dumps(key_values, default=str)
 
 
