@@ -314,6 +314,7 @@ class PipelineTester:
             default_relative_tolerance: float = 1e-7,
             omp_num_threads: int | None = None,
             use_json: bool | None = None,
+            regenerate_stats_file: bool = False,
             ) -> None:
         """
         Run test with recipereducer and compared to expected results.
@@ -329,6 +330,8 @@ class PipelineTester:
                              on the FFTW library).
             use_json: Compare pipeline stats json files instead of *.results.txt files. Defaults to the value given
                       when the PipelineTester was created.
+            regenerate_stats_file: Write a new pipeline stats file from the context even if one already exists in
+                                   the working directory. Only used when comparing json files.
 
         NOTE: Because a PL execution depends on global CASA states, only one test can run under
         a CASA process at the same. Therefore a parallelization based on process-forking might not work
@@ -374,10 +377,17 @@ class PipelineTester:
                     # Do sanity checks
                     self.__do_sanity_checks(context)
 
+                    # new results file path
+                    results_suffix = 'pipeline_stats.json' if use_json else 'results.txt'
+                    if self.mode == 'component':
+                        new_file = f'{self.output_dir}.NEW.{results_suffix}'
+                    else:
+                        new_file = f'{self.visname[0]}.NEW.{results_suffix}'
+
                     if use_json:
                         # Find (or generate) the pipeline stats file before copying the reference file
                         # into the working directory, so the glob cannot pick up the reference file.
-                        new_file = self.__get_pipeline_stats_file(context)
+                        new_file = self.__get_pipeline_stats_file(context, new_file, regenerate_stats_file)
                     else:
                         # Get new results
                         new_results = self.__get_results_of_from_current_context(context)
@@ -393,14 +403,8 @@ class PipelineTester:
                     del context
 
                 if not use_json:
-                    # new results file path
-                    if self.mode == 'component':
-                        new_file = f'{self.output_dir}.NEW.results.txt'
-                    else:
-                        new_file = f'{self.visname[0]}.NEW.results.txt'
-
                     # Store new results in a file
-                    self.__save_new_results_to(new_file, new_results)
+                    self.__save_new_results_to_txt(new_file, new_results)
 
                 # Compare new results with expected results
                 self.__compare_results(new_file, default_relative_tolerance, use_json=use_json)
@@ -545,29 +549,28 @@ class PipelineTester:
                 pytrace=True,
             )
 
-    def __get_pipeline_stats_file(self, context: Context) -> str:
+    def __get_pipeline_stats_file(self, context: Context, new_file: str, regenerate: bool = False) -> str:
         """
         Get the path to the pipeline stats file, generating one from the context if none was exported.
 
         Args:
             context: the already-loaded pipeline context
+            new_file: path to write a new pipeline stats file to
+            regenerate: if True, generate a new pipeline stats file even if one already exists in the working directory
 
         Returns:
             path to the pipeline stats file
         """
         # glob to find the pipeline stats file which has the form pipeline_stats_*.json
         pipeline_stats_files = glob.glob('pipeline_stats_*.json')
-        if len(pipeline_stats_files) != 0:
+        if pipeline_stats_files and not regenerate:
             pipeline_stats_file = pipeline_stats_files[0]
         else:
-            pipeline_stats = pipeline_statistics.generate_stats(context)
-            with open('pipeline_stats_testing.json', 'w') as f:
-                json.dump(pipeline_stats, f, ensure_ascii=False, indent=4, sort_keys=True)
-            pipeline_stats_file = 'pipeline_stats_testing.json'
+            pipeline_stats_file = pipeline_statistics.write_stats_file(context, new_file)
         LOG.info("Using %s for the current results json file", pipeline_stats_file)
         return pipeline_stats_file
 
-    def __save_new_results_to(self, new_file: str, new_results: list[str]) -> None:
+    def __save_new_results_to_txt(self, new_file: str, new_results: list[str]) -> None:
         """
         Compare results between new one and old one, both results are loaded from specified files.
 
