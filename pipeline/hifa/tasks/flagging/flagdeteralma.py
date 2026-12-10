@@ -799,8 +799,8 @@ def lowtrans_alma(ms: MeasurementSet, mintransrepspw: float, mintransnonrepspws:
 
         # Get wet and dry opacity from atmospheric profile, for channels of
         # current SpW.
-        dry_opacity = atmutil.get_dry_opacity(myat)
-        wet_opacity = atmutil.get_wet_opacity(myat)
+        dry_opacity = atmutil.get_dry_opacity(myat)[0]
+        wet_opacity = atmutil.get_wet_opacity(myat)[0]
 
         # Get transmission spectrum for opacity profiles for current SpW and
         # airmass of each scan.
