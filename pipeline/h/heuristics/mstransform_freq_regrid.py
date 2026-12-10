@@ -64,7 +64,7 @@ def configure_frequency(
             max_lsrk_freq = None
             min_lsrk_freq = None
             for ms_obj in target_ms_list:
-                spw_id = observing_run.real2virtual_spw_id(spw_id=vspw_id, target_ms=ms_obj)
+                spw_id = observing_run.virtual2real_spw_id(spw_id=vspw_id, target_ms=ms_obj)
                 spw = ms_obj.spectral_windows[spw_id]
                 max_topo_freq = float(spw.max_frequency.convert_to(FrequencyUnits.HERTZ).value)
                 min_topo_freq = float(spw.min_frequency.convert_to(FrequencyUnits.HERTZ).value)
