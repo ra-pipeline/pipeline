@@ -15,7 +15,8 @@ def hifa_renorm(vis=None, createcaltable=None, threshold=None, spw=None, exclude
     spectrum of the source.
     
     This task creates per-channel renormalization spectra (scaling spectra) and,
-    optionally, stores them in a Tsys-like calibration table to be applied during :func:`~pipeline.hif.cli.hif_applycal`.
+    optionally, stores solutions in a Tsys-like calibration table to be applied 
+    during :func:`~pipeline.hif.cli.hif_applycal`.
     (Prior to PL2024 the correction was applied by editing the MS directly.)
 
     The algorithm compares the autocorrelations of the bandpass calibrator (assumed line-free) to those
