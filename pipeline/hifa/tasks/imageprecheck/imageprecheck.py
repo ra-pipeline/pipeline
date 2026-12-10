@@ -566,16 +566,16 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                             imsizes[(hm_robust, str(hm_uvtaper),
                                      'aggBW')],
                             'briggs', hm_robust, hm_uvtaper, True, known_per_spw_cont_sensitivities_all_chan, calcsb)
-                        if scale_aggBW_to_repBW and cont_sens_bw_mode == 'repBW':
-                            # Handle scaling to repSPW_BW < repBW <= 0.9 * aggBW case
-                            _bandwidth = repr_target[2]
-                            _sensitivity = cqa.mul(cqa.quantity(sensitivity, 'Jy/beam'),
-                                                   cqa.sqrt(cqa.div(cqa.quantity(sens_bw, 'Hz'), repr_target[2])))
-                        else:
-                            _bandwidth = cqa.quantity(min(sens_bw, num_cont_spw * 1.875e9), 'Hz')
-                            _sensitivity = cqa.quantity(sensitivity, 'Jy/beam')
-
                         for cont_sens_bw_mode in cont_sens_bw_modes:
+                            if scale_aggBW_to_repBW and cont_sens_bw_mode == 'repBW':
+                                # Handle scaling to repSPW_BW < repBW <= 0.9 * aggBW case
+                                _bandwidth = repr_target[2]
+                                _sensitivity = cqa.mul(cqa.quantity(sensitivity, 'Jy/beam'),
+                                                       cqa.sqrt(cqa.div(cqa.quantity(sens_bw, 'Hz'), repr_target[2])))
+                            else:
+                                _bandwidth = cqa.quantity(min(sens_bw, num_cont_spw * 1.875e9), 'Hz')
+                                _sensitivity = cqa.quantity(sensitivity, 'Jy/beam')
+
                             sensitivities.append(Sensitivity(
                                 array=array,
                                 intent='TARGET',
