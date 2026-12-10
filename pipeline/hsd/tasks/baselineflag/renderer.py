@@ -1,4 +1,4 @@
-"""Renderer hsd_blflag."""
+"""Render single-dish baseline-flagging summaries and statistics plots."""
 from __future__ import annotations
 
 import os
@@ -22,20 +22,17 @@ LOG = logging.get_logger(__name__)
 
 
 class T2_4MDetailsBLFlagRenderer(basetemplates.T2_4MDetailsDefaultRenderer):
-    """The renderer class for baselineflag."""
+    """Render the baseline-flagging task's WebLog pages."""
 
     def __init__( self, uri:str = 'hsd_blflag.mako',
                   description:str = 'Flag data by Tsys and statistics of spectra',
                   always_rerender:bool = False):
-        """
-        Construct T2_4MDetailsBLFlagRenderer instance.
+        """Initialize the baseline-flagging WebLog renderer.
 
         Args:
-            uri             : mako template file
-            description     : description string
-            always_rerender : True if always rerender, False if not
-        Returns:
-            (none)
+            uri: Mako template used for the main WebLog page.
+            description: Human-readable description of the task.
+            always_rerender: Whether to regenerate the page on every render.
         """
         super().__init__(
             uri=uri, description=description, always_rerender=always_rerender)
@@ -43,16 +40,14 @@ class T2_4MDetailsBLFlagRenderer(basetemplates.T2_4MDetailsDefaultRenderer):
     @qautils.aggregate_qascores
     @qautils.sort_qascores
     def render(self, context: Context, result: SDBLFlagResults) -> str:
-        """
-        Custom renderer for hsd_blflag()
-
-        This method aggregates, sorts the QAScores with their scores and renders the weblog,
+        """Render the task page after aggregating and sorting QA scores.
 
         Args:
-            context: Pipeline context
-            result:  SDBLFlagResults object
+            context: Pipeline context.
+            result: Results from single-dish baseline flagging.
+
         Returns:
-            Rendered html document
+            Rendered HTML document.
         """
         # This method modifies the result object,
         # but the changes do not propagate to the original result or context,
@@ -63,15 +58,12 @@ class T2_4MDetailsBLFlagRenderer(basetemplates.T2_4MDetailsDefaultRenderer):
         return super().render(context, result)
 
     def update_mako_context(self, ctx: dict, context: Context, results: SDBLFlagResults):
-        """
-        Update mako context.
+        """Add summary tables and statistics subpages to the template context.
 
         Args:
-            ctx:     dict for mako context
-            context: pipeline context
-            results: SDBLFlag Results
-        Returns:
-            (none)
+            ctx: Mako template context to update.
+            context: Pipeline context.
+            results: Baseline-flagging task results.
         """
         # per field, spw table
         accum_flag_field = accumulate_flag_per_source_spw(context, results)
@@ -109,19 +101,21 @@ class T2_4MDetailsBLFlagRenderer(basetemplates.T2_4MDetailsDefaultRenderer):
                          allflags: bool | None = False,
                          myflag: bool | None = False,
                          types: bool | None = True) -> str:
-        """
-        prepare the subpage
+        """Render a statistics subpage and return its output filename.
 
         Args:
-            context    : Pipeline context
-            results    : SDBLFlag results
-            plots_list : List of plots
-            filename   : output filename
-            allflags   : If true, feeds all flagging statistics to the selector
-            myflag     : If true, feeds the corresponding flag statistics to the selector
-            types      : If true, feeds the type information to the selector
+            uri: Mako template used for the subpage.
+            context: Pipeline context.
+            results: Baseline-flagging task results.
+            plots_list: Plot records to include.
+            filename: Output filename.
+            title: Page title.
+            allflags: Whether to include every flag category in plot filters.
+            myflag: Whether to include the selected category's flag fraction.
+            types: Whether to include plot-type filter data.
+
         Returns:
-            filename of the html file
+            Basename of the rendered HTML file.
         """
         wrappers = []
         for plot in plots_list:
@@ -157,25 +151,22 @@ class T2_4MDetailsBLFlagRenderer(basetemplates.T2_4MDetailsDefaultRenderer):
 
 
 class SDBLFlagStatisticsPlotRenderer( basetemplates.JsonPlotRenderer ):
-    """Renderer class for Flag Statistics."""
+    """Render JSON metadata for flag-statistics plot subpages."""
     def __init__(self, uri: str, context: Context, results: SDBLFlagResults, plots: list[Plot],
                  filename: str, title: str,
                  allflags: bool | None = False, myflag: bool | None = False, types: bool | None = True):
-        """
-        Construct SDBLFlagStatisticsPlotRenderer instance.
+        """Initialize the JSON renderer for a statistics subpage.
 
         Args:
-            uri       : Mako template to use
-            context   : Pipeline Context
-            results   : SDBLFlagResults
-            plots     : List of plot objects
-            filename  : output filename
-            title     : Title string for the subpage
-            allflags  : If true, feeds all flagging statistics to the selector
-            myflag    : If true, feeds the corresponding flag statistics to the selector
-            types     : If true, feeds the type information to the selector
-        Returns:
-            (none)
+            uri: Mako template used for the subpage.
+            context: Pipeline context.
+            results: Baseline-flagging task results.
+            plots: Plot objects to describe in the output.
+            filename: Output filename.
+            title: Subpage title.
+            allflags: Whether to include every flag category in plot filters.
+            myflag: Whether to include the selected category's flag fraction.
+            types: Whether to include plot-type filter data.
         """
         self.allflags = allflags
         self.myflag   = myflag
@@ -185,14 +176,11 @@ class SDBLFlagStatisticsPlotRenderer( basetemplates.JsonPlotRenderer ):
         super(SDBLFlagStatisticsPlotRenderer, self ).__init__( uri, context, results, plots, title, outfile )
 
     def update_json_dict(self, d: dict, plot: Plot) -> None:
-        """
-        Update json dict to add new filters.
+        """Add configured flag-category filters to one plot's JSON data.
 
         Args:
-            d    : Json dict for plot
-            plot : plot object
-        Returns:
-            (none)
+            d: JSON metadata dictionary to update.
+            plot: Plot whose flag fractions and type are added.
         """
         if self.myflag:
             d['myflag']               = plot.parameters['myflag']['frac']
@@ -209,16 +197,17 @@ class SDBLFlagStatisticsPlotRenderer( basetemplates.JsonPlotRenderer ):
 
 
 def accumulate_flag_per_eb(context: Context, results: SDBLFlagResults) -> dict:
-    """
-    Accumulate flag per field, spw from the output of flagdata to a dictionary.
+    """Aggregate per-category and CASA flag counts for each execution block.
 
     Args:
-        context: pipeline context
-        results: SDBLFlag Results
+        context: Pipeline context.
+        results: Baseline-flagging results to aggregate.
+
     Returns:
-        accum_flag: dictionary of accumulated flags
+        A mapping from measurement-set names to accumulated flag counts.
+
     Raises:
-        RuntimeError: if FlagSummary data does not exist for a specific ms.name
+        RuntimeError: If a target field is missing from a CASA flag summary.
     """
     accum_flag = collections.OrderedDict()
     for r in results:
@@ -263,13 +252,13 @@ def accumulate_flag_per_eb(context: Context, results: SDBLFlagResults) -> dict:
 
 
 def make_summary_table_per_eb(accum_flag: dict) -> list[str]:
-    """
-    Make summary table data fpr flagsummary per EB.
+    """Format the per-execution-block flag totals for a WebLog table.
 
-    Inputs:
-        accum_flag : dictionary of acumulated flags
+    Args:
+        accum_flag: Mapping of measurement-set names to accumulated counts.
+
     Returns:
-        Lines for per EB summary table,
+        HTML table cell data for the per-execution-block summary.
     """
     FlagSummaryEB_TR = collections.namedtuple(
         'FlagSummaryEB',
@@ -297,20 +286,22 @@ def make_summary_table_per_eb(accum_flag: dict) -> list[str]:
 
 
 def accumulate_flag_per_source_spw(context: Context, results: SDBLFlagResults) -> dict:
-    """
-    Accumulate flag per field, spw from the output of flagdata to a dictionary
+    """Aggregate before-and-after flag totals by field and spectral window.
 
     accum_flag[field][spw] = {'additional': # of flagged in task,
                               'total': # of total samples,
                               'before': # of flagged before task,
                               'after': total # of flagged}
     Args:
-        context: pipeline context
-        results: SDBLFlag results
+        context: Pipeline context.
+        results: Baseline-flagging results to aggregate.
+
     Returns:
-        Accumulated flag info
+        A nested mapping from field and virtual spectral-window IDs to total,
+        before, after, and additional flag counts.
+
     Raises:
-        RuntimeError if no flag summary exists
+        RuntimeError: If a target field is missing from a CASA flag summary.
     """
     accum_flag = {}
     for r in results:
@@ -340,6 +331,14 @@ def accumulate_flag_per_source_spw(context: Context, results: SDBLFlagResults) -
 
 
 def make_summary_table_per_field(flagdict):
+    """Format per-field and per-spectral-window flag fractions for WebLog.
+
+    Args:
+        flagdict: Nested mapping of field and spectral-window flag counts.
+
+    Returns:
+        HTML table cell data for the per-field summary.
+    """
     # will hold all the flag summary table rows for the results
     FlagSummaryField_TR = collections.namedtuple('FlagSummaryField', 'field spw before additional total')
     rows = []

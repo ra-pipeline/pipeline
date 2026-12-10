@@ -1,3 +1,5 @@
+"""Calculate QA scores for single-dish baseline-flagging results."""
+
 import collections.abc
 
 import pipeline.infrastructure.logging as logging
@@ -11,13 +13,13 @@ LOG = logging.get_logger(__name__)
 
 
 class SDBLFlagListQAHandler(pqa.QAPlugin):
+    """Score newly flagged fractions across a collection of task results."""
+
     result_cls = collections.abc.Iterable
     child_cls = baselineflag.SDBLFlagResults
 
     def __init__(self):
-        """
-        register the parameters for longmsg formatter and aggregator
-        """
+        """Register QA message fields and aggregation keys."""
         # register the properties for 'qacalc.score_sdtotal_data_flagged'
         metric_name = 'score_sdtotal_data_flagged'
         keys = ['field', 'spw']
@@ -25,6 +27,12 @@ class SDBLFlagListQAHandler(pqa.QAPlugin):
         qautils.registry.register_keys_to_aggregate(metric_name, keys)
 
     def handle(self, context, result):
+        """Build aggregate QA scores for each field and spectral window.
+
+        Args:
+            context: Pipeline context used to resolve measurement-set metadata.
+            result: Iterable of baseline-flagging results.
+        """
         # Accumulate flag per field, spw to a dictionary
         # accum_flag[field][spw] = {'additional': # of flagged in task, 'total': # of total}
         accum_flag = accumulate_flag_per_source_spw(context, result)
@@ -44,13 +52,13 @@ class SDBLFlagListQAHandler(pqa.QAPlugin):
 
 
 class SDBLFlagQAHandler(pqa.QAPlugin):
+    """Score newly flagged fractions for one baseline-flagging result."""
+
     result_cls = baselineflag.SDBLFlagResults
     child_cls = None
 
     def __init__(self):
-        """
-        register the parameters for longmsg formatter and aggregator
-        """
+        """Register QA message fields and aggregation keys."""
         # register the properties for 'qacalc.score_sdtotal_data_flagged'
         metric_name = 'qacalc.score_sdtotal_data_flagged'
         keys = ['vis', 'field', 'spw']
@@ -58,6 +66,12 @@ class SDBLFlagQAHandler(pqa.QAPlugin):
         qautils.registry.register_keys_to_aggregate(metric_name, keys)
 
     def handle(self, context, result):
+        """Build QA scores for each field and spectral window in one result.
+
+        Args:
+            context: Pipeline context used to resolve measurement-set metadata.
+            result: Baseline-flagging result to score.
+        """
         # temporarily encapsulate result in a list so that we can use the same
         # QA scoring function as the aggregate ResultsList
         accum_flag = accumulate_flag_per_source_spw(context, [result])

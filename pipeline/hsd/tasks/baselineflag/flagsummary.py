@@ -1,4 +1,4 @@
-"""Class SDBLFlagSummary."""
+"""Build flag-count summaries and plots for single-dish baseline flagging."""
 from __future__ import annotations
 
 import collections
@@ -27,28 +27,21 @@ if TYPE_CHECKING:
 
 
 class SDBLFlagSummary:
-    """
-    A class of single dish flagging task.
-
-    This class defines per spwid flagging operation.
-    """
+    """Summarize flags and create plots for selected MS members."""
 
     def __init__(self, context: Context, ms: MeasurementSet, antid_list: list[int], fieldid_list: list[int],
                  spwid_list: list[int], pols_list: list[str], thresholds: list[dict], flagRule: dict):
-        """
-        Construct SDBLFlagSummary instance.
+        """Initialize summary generation for selected measurement-set members.
 
         Args:
-            context      : pipeline Context
-            ms           : Measurement Set
-            antid_list   : list of antenna ID
-            fieldid_list : list of field ID
-            spwid_list   : list of SpW ID
-            pols_list    : list of pols
-            thresholds   : list of threshold
-            flagRule     : FlagRule
-        Returns:
-            (none)
+            context: Pipeline context.
+            ms: Measurement set to summarize.
+            antid_list: Antenna IDs to process.
+            fieldid_list: Field IDs corresponding to the selected members.
+            spwid_list: Spectral-window IDs corresponding to the members.
+            pols_list: Polarization labels corresponding to the members.
+            thresholds: Per-member threshold and baseline-status data.
+            flagRule: Mapping of flag categories to activation and threshold settings.
         """
         self.context = context
         self.ms = ms
@@ -63,15 +56,18 @@ class SDBLFlagSummary:
         self.bunit = sdutils.get_brightness_unit(self.ms.name, defaultunit='Jy/beam')
 
     def execute(self) -> tuple[list[dict], list]:
-        """
-        Summarizes flagging results.
+        """Summarize flags and generate statistics plots for selected members.
 
-        Iterates over antenna and polarization for a certain spw ID
+        Iterates over the selected antenna, field, spectral-window, and
+        polarization combinations, collecting per-category counts and plot
+        metadata.
+
         Returns:
-           flagSummary : flagsummary
-           plot_list   : list of plot objects
+            A pair containing per-member flag summaries and plot metadata.
+
         Raises:
-            Exception when is_baselined is False for baselined data
+            Exception: If a member is marked as not baselined despite having a
+                nonzero baseline iteration.
         """
         start_time = time.time()
 
@@ -204,19 +200,17 @@ class SDBLFlagSummary:
             ids: list[int],
             FlagRule_local: dict,
             ) -> tuple[list[int], dict, list[int], dict]:
-        """
-        Pack flag data into data sets.
+        """Collect per-row flag values and plotting data.
 
         Args:
-            datatable      : DataTable
-            polid          : polarization ID
-            ids            : row numbers
-            FlagRule_local : FlagRule modified for local use
+            datatable: DataTable containing row flags and statistics.
+            polid: Polarization ID to collect.
+            ids: DataTable row indices to process.
+            FlagRule_local: Flag rules configured for this member.
+
         Returns:
-            FlaggedRows         : flagged rows
-            FlaggedRowsCategory : flagged rows by category
-            PermanentFlag       : permanent flag
-            NPp_dict            : flagging data summarized for weblog
+            A tuple containing all flagged row IDs, flagged row IDs grouped by
+            category, per-row permanent-flag summaries, and plotting data.
         """
         FlaggedRows = []
         PermanentFlag = []
@@ -317,16 +311,13 @@ class SDBLFlagSummary:
 
 
     def show_flags(self, nrow:int, is_baselined:bool, FlaggedRows: list[int], FlaggedRowsCategory: dict) -> None:
-        """
-        Output flag statistics to LOG.
+        """Write flag counts and flagged row IDs to the pipeline log.
 
         Args:
-            nrow                : number of rows
-            is_baselined        : True if baselined, Fause if not
-            FlaggedRows         : flagged rows
-            FlaggedRowsCategory : flagged rows by category
-        Returns:
-            (none)
+            nrow: Number of rows processed.
+            is_baselined: Whether baseline subtraction has been performed.
+            FlaggedRows: Row IDs flagged by any active category.
+            FlaggedRowsCategory: Flagged row IDs grouped by category.
         """
         # Tsys
         LOG.info('Number of rows flagged by Tsys = %d /%d' % (len(FlaggedRowsCategory['TsysFlag']), nrow))
@@ -376,14 +367,14 @@ class SDBLFlagSummary:
 
 
     def create_summary_data(self, FlaggedRows: list[int], FlaggedRowsCategory: dict) -> dict:
-        """
-        Count flagged rows for each flagging reason.
+        """Count flagged rows for each flagging category.
 
         Args:
-            FlaggedRows         : flagged rows
-            FlaggedRowsCategory : flagged rows by category
+            FlaggedRows: Row IDs flagged by any active category.
+            FlaggedRowsCategory: Flagged row IDs grouped by category.
+
         Returns:
-            Dictionary of flag counts
+            An ordered mapping from category names to row counts.
         """
         # Flag counts
         flag_nums = collections.OrderedDict()

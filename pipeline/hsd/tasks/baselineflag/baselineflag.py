@@ -1,3 +1,5 @@
+"""Define inputs, execution, and results for single-dish baseline flagging."""
+
 from __future__ import annotations
 
 import collections
@@ -29,9 +31,7 @@ LOG = infrastructure.logging.get_logger(__name__)
 
 
 class SDBLFlagInputs(vdp.StandardInputs):
-    """
-    Inputs for single dish flagging
-    """
+    """Configure data selection and statistical flagging thresholds."""
     def __to_numeric(self, val: Any) -> Real | str | None:
         """Convert any value into numeric.
 
@@ -238,7 +238,7 @@ class SDBLFlagInputs(vdp.StandardInputs):
             iteration: Number of iterations to perform sigma clipping
                 to calculate threshold value of flagging.
 
-                Default: None (equivalent to 5.0)
+                Default: None (equivalent to 5)
 
             edge: Number of channels to be dropped from the edge.
                 The value must be a list of integer with length of one or
@@ -259,36 +259,36 @@ class SDBLFlagInputs(vdp.StandardInputs):
                 expected rms of pre-fit spectra.
                 Default is None which is equivalent to True.
 
-            prfre_thresh: Threshold value for flag by expected rms of
-                pre-fit spectra. Default is None which sets 3.0 to a threshold.
+            prfre_thresh: Threshold value for flag by expected RMS of
+                pre-fit spectra. Default is None which sets 6.0 as the threshold.
 
             flag_pofre: Activate (True) or deactivate (False) flag by
                 expected rms of post-fit spectra.
                 Default is None which is equivalent to True.
 
             pofre_thresh: Threshold value for flag by expected rms of
-                post-fit spectra. Default is None which sets 1.333 to a threshold.
+                post-fit spectra. Default is None which sets 2.6666 as the threshold.
 
             flag_prfr: Activate (True) or deactivate (False) flag by
                 rms of pre-fit spectra.
                 Default is None which is equivalent to True.
 
-            prfr_thresh: Threshold value for flag by rms of pre-fit spectra.
-                Default is None which sets 4.5 to a threshold.
+            prfr_thresh: Threshold value for RMS-based flagging of pre-fit spectra.
+                Default is None which sets 9.0 as the threshold.
 
             flag_pofr: Activate (True) or deactivate (False) flag by
                 rms of post-fit spectra.
                 Default is None which is equivalent to True.
 
-            pofr_thresh: Threshold value for flag by rms of post-fit spectra.
-                Default is None which sets 4.0 to a threshold.
+            pofr_thresh: Threshold value for RMS-based flagging of post-fit spectra.
+                Default is None which sets 8.0 as the threshold.
 
             flag_prfrm: Activate (True) or deactivate (False) flag by
                 running mean of pre-fit spectra.
                 Default is None which is equivalent to True.
 
-            prfrm_thresh: Threshold value for flag by running mean of pre-fit spectra.
-                Default is None which sets 5.5 to a threshold.
+            prfrm_thresh: Threshold value for flagging the running mean of pre-fit spectra.
+                Default is None which sets 11.0 as the threshold.
 
             prfrm_nmean: Number of channels for running mean of pre-fit spectra.
                 Default is None which sets 5 channels for running mean.
@@ -297,8 +297,8 @@ class SDBLFlagInputs(vdp.StandardInputs):
                 running mean of post-fit spectra.
                 Default is None which is equivalent to True.
 
-            pofrm_thresh: Threshold value for flag by running mean of post-fit spectra.
-                Default is None which sets 5.0 to a threshold.
+            pofrm_thresh: Threshold value for flagging the running mean of post-fit spectra.
+                Default is None which sets 10.0 as the threshold.
 
             pofrm_nmean: Number of channels for running mean of post-fit spectra.
                 Default is None which sets 5 channels for running mean.
@@ -382,7 +382,11 @@ class SDBLFlagInputs(vdp.StandardInputs):
         # MUST NOT configure FlagRuleDictionary here.
 
     def _configureFlagRule(self):
-        """A private method to convert input parameters to FlagRuleDictionary"""
+        """Apply the task inputs to the configured flagging rules.
+
+        Raises:
+            RuntimeError: If a flag activation input is not a boolean value.
+        """
         d = {'TsysFlag': (self.flag_tsys, [self.tsys_thresh]),
              'RmsPreFitFlag': (self.flag_prfr, [self.prfr_thresh]),
              'RmsPostFitFlag': (self.flag_pofr, [self.pofr_thresh]),
@@ -403,14 +407,28 @@ class SDBLFlagInputs(vdp.StandardInputs):
                 raise RuntimeError("Invalid flag operation definition for %s" % k)
 
     def activateFlagRule(self, key):
-        """Activates a flag type specified by the input parameter in FlagRuleDictionary"""
+        """Activate a flag type in the rule dictionary.
+
+        Args:
+            key: Name of the flag rule to activate.
+
+        Raises:
+            RuntimeError: If `key` is not a predefined flag rule.
+        """
         if key in self.FlagRuleDictionary:
             self.FlagRuleDictionary[key]['isActive'] = True
         else:
             raise RuntimeError('Error: %s not in predefined Flagging Rules' % key)
 
     def deactivateFlagRule(self, key):
-        """Deactivates a flag type specified by the input parameter in FlagRuleDictionary"""
+        """Deactivate a flag type in the rule dictionary.
+
+        Args:
+            key: Name of the flag rule to deactivate.
+
+        Raises:
+            RuntimeError: If `key` is not a predefined flag rule.
+        """
         if key in self.FlagRuleDictionary:
             self.FlagRuleDictionary[key]['isActive'] = False
         else:
@@ -418,23 +436,36 @@ class SDBLFlagInputs(vdp.StandardInputs):
 
 
 class SDBLFlagResults(common.SingleDishResults):
-    """
-    The results of SDFalgData
-    """
+    """Results produced by the single-dish baseline flagging task."""
     def __init__(self, task=None, success=None, outcome=None):
+        """Initialize results with task status and outcome data.
+
+        Args:
+            task: Task class associated with these results.
+            success: Whether task execution succeeded.
+            outcome: Task-specific summary and plot data.
+        """
         super().__init__(task, success, outcome)
 
     def merge_with_context(self, context):
+        """Merge this result's state into the pipeline context.
+
+        Args:
+            context: Pipeline context to update.
+        """
         super().merge_with_context(context)
 
     def _outcome_name(self):
+        """Return the outcome label used by the result framework.
+
+        Returns:
+            The fixed label `none`.
+        """
         return 'none'
 
 
 class SerialSDBLFlag(basetask.StandardTaskTemplate):
-    """
-    Single dish flagging class.
-    """
+    """Run single-dish baseline flagging for one measurement set."""
     ##################################################
     # Note
     # The class uses _handle_multiple_vis framework.
@@ -444,8 +475,15 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
     Inputs = SDBLFlagInputs
 
     def prepare(self):
-        """
-        Iterates over reduction group and invoke flagdata worker function in each clip_niteration.
+        """Run flagging for selected members of each reduction group.
+
+        The worker calculates statistics and updates the DataTable. When WebLog
+        generation is enabled, this method also collects per-member summaries
+        and plots.
+
+        Returns:
+            Results containing before-and-after flag summaries, per-member
+            flag counts, and plot metadata.
         """
         inputs = self.inputs
         context = inputs.context
@@ -609,6 +647,14 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
         return results
 
     def analyse(self, result):
+        """Return the prepared flagging results unchanged.
+
+        Args:
+            result: Results returned by `prepare`.
+
+        Returns:
+            The same results object.
+        """
         return result
 
 @task_registry.set_equivalent_casa_task('hsd_blflag')
@@ -617,5 +663,7 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
     'This stage performs a pipeline calculation without running any CASA commands to be put in this file.'
 )
 class SDBLFlag(sessionutils.ParallelTemplate):
+    """Parallel-capable entry point for single-dish baseline flagging."""
+
     Inputs = SDBLFlagInputs
     Task = SerialSDBLFlag

@@ -23,22 +23,19 @@ DPIDetail = 130
 FIGSIZE_INCHES = (7.0, 2.9)
 
 class SDFlagPlotter:
-    """Class to create Flag Plots for hsd_blflag weblog."""
+    """Create flag-statistics plots for the baseline-flagging WebLog."""
 
     def __init__( self, msobj:MeasurementSet, datatable:DataTable, antid:int, spwid:int,
                   time_gap:list[list[int]], FigFileDir:str | None ):
-        """
-        Construct SDFlagPlotter instance.
+        """Initialize a plotter for one antenna and spectral window.
 
         Args:
-            msobj          : Measurementset object
-            datatable      : DataTable
-            antid          : antenna ID
-            spwid          : SpW ID
-            time_gap       : time gap
-            FigFileDir     : directory to output figure files
-        Returns:
-            (none)
+            msobj: Measurement set containing the selected data.
+            datatable: DataTable with flag and statistics columns.
+            antid: Antenna ID to plot.
+            spwid: Spectral-window ID to plot.
+            time_gap: Row indices marking observation time gaps.
+            FigFileDir: Directory in which plot files are written.
         """
         self.msobj = msobj
         self.datatable = datatable
@@ -61,20 +58,18 @@ class SDFlagPlotter:
                          is_baselined:bool, FlagRule_local:dict,
                          PermanentFlag:list[int], NPp:dict,
                          threshold:list[list[float]] ) -> list[str]:
-        """
-        Resiter data to be plotted.
+        """Register one polarization's flag and statistics data for plotting.
 
         Args:
-            pol            : polarization
-            is_baselined   : True if baselined, False if not
-            FlagRule_local : FlagRule
-            PermanentFlag  : permanent Flag
-            NPp            : flagging data summarized for weblog
-            threshold      : threshold
-        Returns:
-            (none)
+            pol: Polarization label.
+            is_baselined: Whether baseline subtraction has been performed.
+            FlagRule_local: Flag rules configured for this member.
+            PermanentFlag: Per-row permanent-flag summary values.
+            NPp: Per-row values and flags used by the WebLog plots.
+            threshold: Calculated threshold values for each flag category.
+
         Raises:
-            RuntimeError if attempted to register data for existing pol
+            RuntimeError: If data for `pol` has already been registered.
         """
         if pol in self.pollist:
             raise RuntimeError( "Attempted to register existing pol={} in {}".format(pol, self.pollist))
@@ -89,15 +84,14 @@ class SDFlagPlotter:
 
 
     def create_plots( self, FigFileRoot:str | None=None ) -> dict:
-        """
-        Create Summary plots.
+        """Create one statistics plot for each flag category.
 
         Args:
-            FigFileRoot : basename of figure files
+            FigFileRoot: Prefix used to name the generated plot files.
+
         Returns:
-            List of dictonaries of plot data
-                'file' : List of Figure filenames (basename only)
-                'type' : Type string for selector
+            A list of dictionaries containing each plot filename and category
+            label.
         """
         msobj = self.msobj
         datatable = self.datatable
@@ -234,39 +228,17 @@ class SDFlagPlotter:
 
     @casa5style_plot
     def StatisticsPlot( self, pollist:list[str], PlotData_dict:dict, FigFileDir:str | None=None, figfilename:dict | None=None ):
-        """
-        Create blflag statistics plot.
+        """Create a statistics plot for the registered polarizations.
 
         Args:
-            pollist         : list of pols
-            PlotData_dict   : dictonary of PlotData
-                                PlotData_dict[pol] = {
-                                    ms_name: MeasurementSet name
-                                    ant_name:  Antenna name
-                                    spw:  spwid
-                                    pol:  polarization
-                                    row:  [row], # row number of the spectrum
-                                    time: [time], # timestamp
-                                    data: [data],
-                                    flag: [flag], # 0: flag out, 1: normal, 2: exclude from the plot
-                                    sigma: "Clipping Sigma"
-                                    thre: [threshold(s) max, min(if any)], # holizontal line
-                                    gap:  [gap(s)], # vertical tick: [[PosGap], [TimeGap]]
-                                    title: "title",
-                                    xlabel: "xlabel",
-                                    ylabel: "ylabel"
-                                    permanentflag: [PermanentFlag rows]
-                                    isActive: True/False
-                                    threType: "line" or "plot" # if "plot" then thre should be a list
-                                       having the equal length of row
-                                    threDesc: description of the threshold (for legend)
-                                }
-            FigFileDir      : directory to create figure files
-            figfilename     : figure filename
-        Returns:
-            (none)
+            pollist: Polarization labels to draw.
+            PlotData_dict: Per-polarization plot metadata, measurements, flags,
+                thresholds, and time gaps.
+            FigFileDir: Directory in which the image and plot list are written.
+            figfilename: Name of the output image file.
+
         Raises:
-            RuntimeError if number of pols exceeds the limit of 4
+            RuntimeError: If more than four polarizations are requested.
         """
         if len(pollist)>4:   # max number of pols=4
             raise RuntimeError( "Number of polarizations ({}) exceeds limit of 4.".format(len(pollist)) )
@@ -299,17 +271,15 @@ class SDFlagPlotter:
 
 
     def _pack_data( self, plotdata:dict ) -> tuple[ dict, list[float], list[float], dict, dict ]:
-        """
-        Pack data for plotting for each pol.
+        """Prepare plotting data and axis limits for one polarization.
 
         Args:
-            plotdata: dictionary of PlotData
+            plotdata: Per-polarization plot metadata, values, and flags.
+
         Returns:
-            data:     dictionary of plotting data
-            xlim:     x-limits calculated
-            ylim:     y-limits calculated
-            ScaleOut: dictionary of ScaleOut
-            LowRange: dictionary of LowRange
+            A tuple containing separated plot series, x-axis limits, y-axis
+            limits, scale-out marker ranges, and the low-range indicator. These
+            values are `None` when no statistics data are available.
         """
         if plotdata['data'] is not None:
             if len(plotdata['thre']) > 1:
@@ -386,21 +356,18 @@ class SDFlagPlotter:
                PlotData_dict:dict, data_dict:dict | None,
                xlim_dict:list[dict], ylim_dict:list[dict],
                ScaleOut_dict:dict | None, LowRange_dict:dict | None ):
-        """
-        Create actual plots.
+        """Draw the registered polarization data and save the figure.
 
         Args:
-            figfiledir    : directory to write the figure file
-            figfilename   : filename of the figure file
-            pollist       : list of polarization
-            PlotData_dict : dictionary of PlotData (for all pols)
-            data_dict     : dictionary of plotting data (for all pols)
-            xlim_dict     : dictionary of x-limits (for all pols)
-            ylim_dict     : dictionary of y-limits (for all pols)
-            ScaleOut_dict : dictionary of Scaleout (for all pols)
-            LowRange_dict : dictionary of LowRange (for all pols)
-        Returns:
-            (none)
+            figfiledir: Directory in which to save the image.
+            figfilename: Output image filename.
+            pollist: Polarization labels to draw.
+            PlotData_dict: Plot metadata keyed by polarization.
+            data_dict: Prepared plot series keyed by polarization.
+            xlim_dict: X-axis limits keyed by polarization.
+            ylim_dict: Y-axis limits keyed by polarization.
+            ScaleOut_dict: Scale-out marker ranges keyed by polarization.
+            LowRange_dict: Low-range indicators keyed by polarization.
         """
         # do nothing if no plots are going to be saved on file
         if figfiledir is None or figfilename is None:
@@ -434,17 +401,14 @@ class SDFlagPlotter:
 
     def __plot_frame_to_axes( self, pollist, ax:dict, PlotData_dict:dict,
                               xlim:list[float], ylim:list[float] ):
-        """
-        Prepare the frame on axes.
+        """Configure axes, labels, title, and active-state indicator.
 
         Args:
-            pollist:  list of pols
-            ax:       axes to plot
-            Plotdata: PlotData to plot
-            xlim:     xlimits
-            ylim:     ylimits
-        Returns:
-            (none)
+            pollist: Polarization labels to draw.
+            ax: Matplotlib axes keyed by polarization.
+            PlotData_dict: Plot metadata keyed by polarization.
+            xlim: Shared x-axis limits.
+            ylim: Shared y-axis limits.
         """
         # check consistency
         for pol in pollist:
@@ -514,18 +478,15 @@ class SDFlagPlotter:
     def __plot_data_to_axes( self, pollist:list[str], ax:MplAxes,
                              PlotData:dict, data:dict | None,
                              ScaleOut:list[float] | None, LowRange:bool | None ):
-        """
-        Plot data to axes.
+        """Draw measurements, threshold markers, time gaps, and legends.
 
         Args:
-            pollist     : List of pols
-            ax          : axes to plot
-            Plotdata    : PlotData to plot
-            data        : data to plot
-            ScaleOut    : scale out values  (optional for NO DATA case)
-            LowRange    : Low Range flag    (optional for NO DATA case)
-        Returns:
-            (none)
+            pollist: Polarization labels in the figure.
+            ax: Matplotlib axes on which to draw.
+            PlotData: Plot metadata for one polarization.
+            data: Prepared series for the polarization, or `None` if absent.
+            ScaleOut: Marker ranges for values outside the displayed range.
+            LowRange: Whether lower threshold markers should be drawn.
         """
         # pol info goes to legend when overplotting multiple pols
         pp = pollist.index( PlotData['pol'] )

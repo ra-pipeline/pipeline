@@ -1,3 +1,5 @@
+"""Calculate and apply statistical flags for single-dish baseline data."""
+
 import contextlib
 import copy
 import math
@@ -23,10 +25,7 @@ LOG = infrastructure.logging.get_logger(__name__)
 
 
 class SDBLFlagWorkerInputs(vdp.StandardInputs):
-    """
-    Inputs for imaging worker
-    NOTE: infile should be a complete list of MSes
-    """
+    """Inputs describing the measurement sets and selections to flag."""
     # Search order of input vis
     processing_data_types = [DataType.BASELINED, DataType.ATMCORR,
                              DataType.REGCAL_CONTLINE_ALL, DataType.RAW ]
@@ -35,6 +34,20 @@ class SDBLFlagWorkerInputs(vdp.StandardInputs):
 
     def __init__(self, context, clip_niteration, vis, antenna_list, fieldid_list, spwid_list, pols_list, nchan,
                  flagRule, edge=None):
+        """Initialize worker inputs for a set of selected spectra.
+
+        Args:
+            context: Pipeline context.
+            clip_niteration: Number of clipping iterations for threshold estimation.
+            vis: Name of the measurement set to process.
+            antenna_list: Antenna IDs to process.
+            fieldid_list: Field IDs corresponding to the selected members.
+            spwid_list: Spectral-window IDs corresponding to the members.
+            pols_list: Polarization labels corresponding to the members.
+            nchan: Channel count retained for compatibility with the worker API.
+            flagRule: Mapping of flag categories to activation and threshold settings.
+            edge: Number of edge channels excluded on each side, if specified.
+        """
         super().__init__()
 
         self.context = context
@@ -57,33 +70,50 @@ class SDBLFlagWorkerInputs(vdp.StandardInputs):
         return match
 
 class SDBLFlagWorkerResults(common.SingleDishResults):
+    """Results returned after updating baseline flag statistics."""
+
     def __init__(self, task=None, success=None, outcome=None):
+        """Initialize worker results.
+
+        Args:
+            task: Task class associated with these results.
+            success: Whether task execution succeeded.
+            outcome: Worker-specific output data.
+        """
         super().__init__(task, success, outcome)
 
     def merge_with_context(self, context):
+        """Merge this result's state into the pipeline context.
+
+        Args:
+            context: Pipeline context to update.
+        """
         super().merge_with_context(context)
 
     def _outcome_name(self):
+        """Return the empty label used by the result framework.
+
+        Returns:
+            An empty string.
+        """
         return ''
 
 
 class BLFlagTableContainer:
-    """
-    Container class to store table tools of two MSes.
-
-    The class stores two table tools for two MSes normally for calibrated and
-    baselined ones.
+    """Hold table tools for calibrated and baselined measurement sets.
 
     Attributes:
-        ms: A MS domain object (normally calibrated MS)
-        bl_ms: A MS domain object (normally baselined MS)
-        tb1: A table tool instance that accesses ms
-        tb2: A table tool instance that accesses bl_ms
-        is_baselined: True if ms has baselined at least once
+        tb1: Table tool opened on the calibrated measurement set.
+        tb2: Table tool opened on the baselined measurement set, if available.
     """
 
     def __init__(self, tb1, tb2):
-        """Initialize BLFlagTableContainer class."""
+        """Initialize the container with opened measurement-set tables.
+
+        Args:
+            tb1: Table tool opened on the calibrated measurement set.
+            tb2: Table tool opened on the baselined measurement set, or `None`.
+        """
         self.tb1 = tb1
         self.tb2 = tb2
 
@@ -104,19 +134,17 @@ class BLFlagTableContainer:
 def open_cal_bl_tables(
         ms: MeasurementSet,bl_ms: MeasurementSet | None=None
 ) -> Generator[BLFlagTableContainer, None, None]:
-    """
-    Yield BLFlagTableContainer.
+    """Open calibrated and baselined tables for a context-managed operation.
 
-    BLflagTableContainer contains two tables of MSes before and after baseline
-    subtraction. The tables will be closed in the second iteration.
+    Both table tools are closed when the context exits, including when the
+    caller raises an exception.
 
     Args:
-        ms: MS domain object of MS before baseline subtraction
-        bl_ms: MS domain object of MS after baseline subtraction
+        ms: Measurement set before baseline subtraction.
+        bl_ms: Measurement set after baseline subtraction, if available.
 
     Yields:
-        BLFlagTableContainer instance that holds table tool instances
-        of given ms and bl_ms.
+        A container holding the opened table tools.
     """
     tb1 = casa_tools._logging_table_cls()
     if bl_ms is not None:
@@ -134,20 +162,22 @@ def open_cal_bl_tables(
             tb2.close()
 
 class SDBLFlagWorker(basetask.StandardTaskTemplate):
-    """
-    The worker class of single dish flagging task.
-    This class defines per spwid flagging operation.
-    """
+    """Calculate statistics and flags for selected single-dish spectra."""
     Inputs = SDBLFlagWorkerInputs
 
     is_multi_vis_task = True
 
     def _search_datacol(self, table):
-        """
-        Returns data column name to process. Returns None if not found.
-        The search order is ['CORRECTED_DATA', 'FLOAT_DATA', 'DATA']
+        """Find the first supported visibility data column in a table.
 
-        Argument: table tool object of MS to search a data column for.
+        Columns are checked in the order `CORRECTED_DATA`, `FLOAT_DATA`, then
+        `DATA`.
+
+        Args:
+            table: CASA table tool opened on a measurement set.
+
+        Returns:
+            The name of the first matching column, or `None` if none exists.
         """
         col_found = None
         col_list = table.colnames()
@@ -158,9 +188,13 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return col_found
 
     def prepare(self):
-        """
-        Invoke single dish flagging based on statistics of spectra.
-        Iterates over antenna and polarization for a certain spw ID
+        """Calculate and apply statistical flags for the selected spectra.
+
+        The method updates the DataTable statistics and flag columns, then
+        returns the threshold data used by the summary stage.
+
+        Returns:
+            Worker results containing the calculated threshold summaries.
         """
         start_time = time.time()
 
@@ -326,10 +360,26 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return result
 
     def analyse(self, result):
+        """Return the prepared worker results unchanged.
+
+        Args:
+            result: Results returned by `prepare`.
+
+        Returns:
+            The same results object.
+        """
         return result
 
     def get_row_map(self, vis: str) -> dict:
-        """Return row map between vis and origin_ms"""
+        """Build a row-index map from the origin MS to a measurement set.
+
+        Args:
+            vis: Measurement-set name.
+
+        Returns:
+            A mapping between corresponding rows in the origin and selected
+            measurement sets.
+        """
         ms = self.inputs.context.observing_run.get_ms(vis)
         origin_ms = self.inputs.context.observing_run.get_ms(ms.origin_ms)
         return sdutils.make_row_map_between_ms(origin_ms, ms.name)
@@ -642,7 +692,16 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return datatable_index, statistics_array, num_masked_array
 
     def _calculate_masked_stddev(self, data, mask):
-        """Calculated standard deviation of data array with mask array (1=valid, 0=flagged)"""
+        """Calculate the standard deviation of unmasked data values.
+
+        Args:
+            data: One-dimensional values to measure.
+            mask: Array where 1 marks valid values and 0 marks excluded values.
+
+        Returns:
+            A tuple containing the standard deviation, or `INVALID_STAT` when
+            every value is masked, and the number of masked values.
+        """
         Ndata = len(data)
         Nmask = int(Ndata - numpy.sum(mask))
         #20190726 make it simple
@@ -659,7 +718,22 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return RMS, Nmask
 
     def _get_mask_array(self, masklist, edge, flagchan, flagrow=False, deviation_mask=None):
-        """Get a list of channel mask (1=valid 0=flagged)"""
+        """Build a channel mask from row, flag, deviation, and edge selections.
+
+        Args:
+            masklist: Channel ranges to exclude.
+            edge: Number of channels to exclude from each band edge.
+            flagchan: Per-channel flag values.
+            flagrow: Whether the whole row is flagged.
+            deviation_mask: Additional channel ranges to exclude.
+
+        Returns:
+            An array with 1 for valid channels and 0 for excluded channels.
+
+        Raises:
+            Exception: If a channel or mask argument is not an array of the
+                expected shape.
+        """
         array_type = [list, tuple, numpy.ndarray]
         if type(flagchan) not in array_type:
             raise Exception("flagchan should be an array")
@@ -696,6 +770,18 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return mask
 
     def _get_flag_from_stats(self, stat, Threshold, clip_niteration, is_baselined):
+        """Calculate statistical flag masks from per-spectrum measurements.
+
+        Args:
+            stat: Array of statistics, with one row per flag category.
+            Threshold: Sigma thresholds for each statistics row.
+            clip_niteration: Number of iterative clipping passes.
+            is_baselined: Whether post-fit statistics are available.
+
+        Returns:
+            A tuple containing the flag mask and the lower and upper thresholds
+            calculated for each category.
+        """
         skip_flag = [] if is_baselined else [0, 2]
         Ndata = len(stat[0])
         Nflag = len(stat)
@@ -749,6 +835,15 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
         return mask, threshold
 
     def _apply_stat_flag(self, DataTable, ids, polid, stat_flag):
+        """Write calculated statistical flag masks to DataTable rows.
+
+        Args:
+            DataTable: DataTable to update.
+            ids: DataTable row indices to update.
+            polid: Polarization index within each row.
+            stat_flag: Per-category flag values, with permanent Tsys flags in
+                the final row.
+        """
         LOG.info("Updating flags in data table")
         N = 0
         for ID in ids:
@@ -764,6 +859,22 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
             N += 1
 
     def flagExpectedRMS(self, DataTable, ids, msname, spwid, polid, FlagRule=None, rawFileIdx=0, is_baselined=True):
+        """Flag spectra whose measured RMS exceeds the expected RMS limits.
+
+        Expected RMS is derived from system temperature, effective bandwidth,
+        and exposure time. Optional scaling factors are read from a sidecar
+        file and default to 1.0 when the file is unavailable.
+
+        Args:
+            DataTable: DataTable containing statistics and flag columns.
+            ids: DataTable row indices to evaluate.
+            msname: Measurement-set name used to retrieve metadata.
+            spwid: Spectral-window ID.
+            polid: Polarization ID.
+            FlagRule: Flagging rule mapping containing expected-RMS thresholds.
+            rawFileIdx: Retained compatibility parameter; currently unused.
+            is_baselined: Whether post-fit RMS values are available.
+        """
         # FLagging based on expected RMS
         # TODO: Include in normal flags scheme
 
@@ -857,6 +968,14 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
                 DataTable.putcell('FLAG', ID, flags)
 
     def flagSummary(self, DataTable, ids, polid, FlagRule):
+        """Combine active permanent and statistical flags for selected rows.
+
+        Args:
+            DataTable: DataTable whose summary flag column is updated.
+            ids: DataTable row indices to summarize.
+            polid: Polarization index within each row.
+            FlagRule: Mapping that indicates which flag categories are active.
+        """
         for ID in ids:
             # Check every flags to create summary flag
             tFLAG = DataTable.getcell('FLAG', ID)[polid]
@@ -868,22 +987,31 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
             DataTable.putcell('FLAG_SUMMARY', ID, tSFLAG)
 
     def ResetDataTableMaskList(self, datatable, TimeTable):
-        """Reset MASKLIST column of DataTable for row indices in TimeTable"""
+        """Clear mask-list values for rows grouped in a time table.
+
+        Args:
+            datatable: DataTable whose `MASKLIST` column is updated.
+            TimeTable: Grouped rows whose mask-list entries should be cleared.
+        """
         for chunks in TimeTable:
             for index in range(len(chunks[0])):
                 idx = chunks[1][index]
                 datatable.putcell("MASKLIST", idx, []) # OR more precisely, [[-1,-1]]
 
     def generateFlagCommandFile(self, datatable, msobj, antid, fieldid, spwid, pollist, filename):
-        """
-        Summarize FLAG status in DataTable and generate flag command file
+        """Write CASA flag commands for rows with active summary flags.
 
-        Arguments:
-            datatable: DataTable instance
-            msobj: MS instance to summarize flag
-            antid, fieldid, spwid: ANTENNA, FIELD_ID and IF to summarize
-            filename: output flag command file name
-        Returns if there is any valid flag command in file.
+        Args:
+            datatable: DataTable containing the flag state.
+            msobj: Measurement set to summarize.
+            antid: Antenna ID to include.
+            fieldid: Field ID to include.
+            spwid: Spectral-window ID to include.
+            pollist: Polarization labels to check.
+            filename: Path of the output flag-command file.
+
+        Returns:
+            `True` if at least one valid flag command was written.
         """
         dt_ids = common.get_index_list_for_ms(datatable, [msobj.origin_ms],
                                               [antid], [fieldid], [spwid])
@@ -949,18 +1077,14 @@ class SDBLFlagWorker(basetask.StandardTaskTemplate):
 
 
 def _get_permanent_flag_summary( pflag:list[int], FlagRule:dict ) -> int:
-    """
-    get permanent flag summary
+    """Combine active permanent-flag categories into one summary value.
 
     Args:
-        pflag    : list of  permanent flags
-                     [0] --- 'WeatherFlag' --> not used
-                     [1] --- 'TsysFlag'
-                     [2] --- 'UserFlag'    --> not used
-                     [3] --- 'OnlineFlag' (fixed)
-        FlagRule : Flag rule
+        pflag: Permanent-flag values for one row and polarization.
+        FlagRule: Mapping that indicates which permanent flag categories are active.
+
     Returns:
-        mask
+        `1` when all active permanent flags pass, otherwise `0`.
     """    
     # OnlineFlag is always active
     if pflag[OnlineFlagIndex] == 0:
@@ -975,21 +1099,14 @@ def _get_permanent_flag_summary( pflag:list[int], FlagRule:dict ) -> int:
 
 
 def _get_stat_flag_summary( tflag:list[int], FlagRule:dict ) -> int:
-    """
-    get stat flag summary
+    """Combine active statistical-flag categories into one summary value.
 
     Args:
-        tFlag    : List of flags
-                      [0] --- 'LowFrRMSFlag' (OBSOLETE)
-                      [1] --- 'RmsPostFitFlag'
-                      [2] --- 'RmsPreFitFlag'
-                      [3] --- 'RunMeanPostFitFlag'
-                      [4] --- 'RunMeanPreFitFlag'
-                      [5] --- 'RmsExpectedPostFitFlag'
-                      [6] --- 'RmsExpectedPreFitFlag'
-        FlagRule : Flag rule
+        tflag: Statistical-flag values for one row and polarization.
+        FlagRule: Mapping that indicates which statistical categories are active.
+
     Returns:
-        mask
+        `1` when all active statistical flags pass, otherwise `0`.
     """
     types = ['RmsPostFitFlag', 'RmsPreFitFlag', 'RunMeanPostFitFlag', 'RunMeanPreFitFlag',
              'RmsExpectedPostFitFlag', 'RmsExpectedPreFitFlag']
@@ -1004,19 +1121,21 @@ def _get_stat_flag_summary( tflag:list[int], FlagRule:dict ) -> int:
 # validity check in _get_iteration is not necessary since group_member
 # has already been validated at upper level (baselineflag.py)
 def _get_iteration(reduction_group:dict, msobj:MeasurementSet, antid:int, fieldid:int, spwid:int) -> int:
-    """
-    Get iteration 
+    """Find the reduction-group iteration for a measurement-set member.
 
     Args:
-        reduction_group : Reduction group dictionary.
-        msobj           : measurment set
-        antid           : ant id
-        fieldid         : field id
-        spwid           : spw id
+        reduction_group: Reduction groups to search.
+        msobj: Measurement set containing the member.
+        antid: Antenna ID.
+        fieldid: Field ID.
+        spwid: Spectral-window ID.
+
     Returns:
-        iteration
+        The iteration number associated with the matching member.
+
     Raises:
-        RuntimeError when group_desc does not hold multiple members
+        RuntimeError: If the member is absent from every group or appears in
+            more than one group.
     """
     members = []
     for group_desc in reduction_group.values():
