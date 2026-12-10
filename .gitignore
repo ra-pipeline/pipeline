@@ -203,3 +203,6 @@ docs/source/references/pipeline-resolved.bib
 
 # Pixi environments and local state
 .pixi/
+
+# Test leak artifacts
+MagicMock/
