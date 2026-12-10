@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import itertools
 import typing
 
@@ -24,6 +25,7 @@ qa = casa_tools.quanta
 def configure_frequency(
     observing_run: ObservingRun,
     ms_list: list[MeasurementSet],
+    intent: str,
     is_single_dish: bool
 ) -> dict[tuple[str, int], dict[str, int | dict[str, float | str]]]:
     # get list of virtual spw ids
@@ -38,7 +40,7 @@ def configure_frequency(
         map(
             lambda x: x.source.name,
             itertools.chain.from_iterable(
-                (ms.get_fields(intent="TARGET") for ms in ms_list)
+                (ms.get_fields(intent=intent) for ms in ms_list)
             )
         )
     )
@@ -87,9 +89,16 @@ def configure_frequency(
                 me.doframe(me.observatory(ref_ms.antenna_array.name))
                 me.doframe(target_source.direction)
                 if is_single_dish:
+                    field_intents = functools.reduce(
+                        lambda x, y: x.union({y.obs_mode}),
+                        (s for f in target_source.fields
+                         for s in f.states if intent in s.intents),
+                        set()
+                    )
+                    assert len(field_intents) > 0, "No valid scan intents found"
                     with casa_tools.MSReader(ms_obj.name) as _ms:
                         _ms.msselect({
-                            "scanintent": "OBSERVE_TARGET#ON_SOURCE",
+                            "scanintent": field_intents.pop(),
                             "spw": str(spw_id),
                             "field": ",".join(map(lambda x: str(x.id), target_source.fields))
                         })

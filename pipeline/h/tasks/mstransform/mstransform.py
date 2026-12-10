@@ -370,6 +370,7 @@ class Mstransform(sessionutils.ParallelTemplate):
                 frequency_config = configure_frequency(
                     observing_run,
                     [observing_run.get_ms(vis) for vis in vis_list],
+                    self.inputs.intent,
                     utils.contains_single_dish(self.inputs.context)
                 )
             else:
