@@ -687,7 +687,7 @@ def sep_angles_for_table(context, sepangles, sepplots):
         # clearly set the plot html to use from the ref_rows
         # will be a previous MS when parameters matched
         plot_html = sepplots[ref_rows[0][0]]['html']
-        rows_holder = [SepAng(*rowuse[:6], plot_html) for rowuse in rows_holder]
+        rows_holder = [SepAng(*rowuse, plot_html) for rowuse in rows_holder]
 
         # finally append to the entire row list for the weblog table.
         # Assess if we have too many targets and if so,
@@ -697,11 +697,11 @@ def sep_angles_for_table(context, sepangles, sepplots):
         if field_counts['TARGET'] > MaxTargets:
             LOG.info('There are more than 5 target fields will populate importdata table with min/max separation TARGET to PHASE')
             # set maxfield and minfield of the list           
-            rows_filtered_tar = [rowt for rowt in rows_holder if rowt[2] == 'TARGET']
+            rows_filtered_tar = [rowt for rowt in rows_holder if rowt.intent1 == 'TARGET']
             # on the TARGET only rows max/min on the seperation angle
             # used later if we have more TARGETs than MaxTargets
-            maxfield = max(rows_filtered_tar, key=lambda x: x[5])
-            minfield = min(rows_filtered_tar, key=lambda x: x[5])              
+            maxfield = max(rows_filtered_tar, key=lambda x: x.sepang)
+            minfield = min(rows_filtered_tar, key=lambda x: x.sepang)              
             # append only the minfield and maxfield
             rows.append(minfield)
             rows.append(maxfield)

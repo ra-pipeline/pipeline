@@ -49,7 +49,7 @@ to these same tasks)*
 
 - {func}`~pipeline.hifa.cli.hifa_importdata` TARGET to PHASE and CHECK to PHASE separation
   angle weblog table will combine the plots in the last column if each MS in chronological
-  is identical to the preceeding MS.
+  order is identical to the preceding MS.
   
 ---
 
