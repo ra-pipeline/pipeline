@@ -51,8 +51,8 @@ def configure_frequency(
         # collect MS that contains the source specified as source_name
         target_ms_list = []
         for ms_obj in ms_list:
-            target_sources = [s.name for s in ms_obj.sources if s.name == source_name]
-            if len(target_sources) > 0:
+            target_sources_in_ms = [s.name for s in ms_obj.sources if s.name == source_name]
+            if len(target_sources_in_ms) > 0:
                 target_ms_list.append(ms_obj)
 
         LOG.info(f"Source {source_name}: {len(target_ms_list)} MSs selected \n {[ms.basename for ms in target_ms_list]}")
