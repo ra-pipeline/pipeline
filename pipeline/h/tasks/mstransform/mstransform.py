@@ -473,9 +473,9 @@ class Mstransform(sessionutils.ParallelTemplate):
 
         valid_args_list = self._expand_task_args(valid_args_list)
 
-        if inputs.per_spw:
+        if inputs.per_spw or inputs.per_field:
             LOG.info(
-                '%s will be executed per SPW; the number of tasks to be executed is %d',
+                '%s will be executed per SPW/Field; the number of tasks to be executed is %d',
                 self.__class__.__name__,
                 len(valid_args_list),
             )
