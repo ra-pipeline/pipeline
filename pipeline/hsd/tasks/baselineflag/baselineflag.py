@@ -85,8 +85,11 @@ class SDBLFlagInputs(vdp.StandardInputs):
         return sdutils.to_list(val)
 
     # Search order of input vis
-    processing_data_types = [DataType.ATMCORR,
-                             DataType.REGCAL_CONTLINE_ALL, DataType.RAW ]
+    processing_data_types = [
+        DataType.IM_LINE_SCIENCE,
+        DataType.ATMCORR,
+        DataType.REGCAL_CONTLINE_ALL, DataType.RAW
+    ]
 
     parallel = sessionutils.parallel_inputs_impl()
 
@@ -452,7 +455,7 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
         # name of MS to process
         cal_name = inputs.ms.name
         bl_list = context.observing_run.get_measurement_sets_of_type([DataType.BASELINED])
-        match = sdutils.match_origin_ms(bl_list, inputs.ms.origin_ms)
+        match = sdutils.match_origin_ms(bl_list, inputs.ms.origin_ms, prefix_hint=inputs.ms.basename)
         bl_name = match.name if match is not None else cal_name
         in_ant = inputs.antenna
         in_spw = inputs.spw
@@ -506,7 +509,7 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
                 field_sel = group_desc.field_name
             else:
                 # no field name is included in in_field, skip
-                LOG.info('Skip reduction group {:d}'.format(group_id))
+                LOG.trace('Skip reduction group %d' % group_id)
                 continue
 
             # Which group in group_desc list should be processed
@@ -515,7 +518,7 @@ class SerialSDBLFlag(basetask.StandardTaskTemplate):
 
             # skip this group if valid member list is empty
             if len(member_list) == 0:
-                LOG.info('Skip reduction group %d' % group_id)
+                LOG.trace('Skip reduction group %d' % group_id)
                 continue
 
             member_list.sort()  # list of group_desc IDs to flag
