@@ -23,8 +23,8 @@ Scope covered here
   * Confirms patterns extract versions from names like:
     `...casa-<X.Y.Z[-build]>-pipeline-<YYYY.M.m.p>`
 - Weblog rendering failure detection
-  * `weblog_rendering_failures(...)`: reads timetracker database to identify
-    stages where weblog rendering failed with 'abnormal exit' state.
+  * `weblog_rendering_failures(...)`: reads the timetracker database to identify
+    current and retained stage, renderer, and generator failures.
   * Integration with `__do_sanity_checks()`: ensures tests fail when weblog
     rendering failures are detected.
 
@@ -298,12 +298,35 @@ class TestWeblogRenderingFailureDetection:
 
         assert failed_stages == [3, 7, 10]
 
+    def test_weblog_rendering_failures_include_retained_and_nonstage_errors(self, tmp_path: Path) -> None:
+        """Merge current and retained failures without duplicate stage reports."""
+        context = mock.Mock(output_dir=str(tmp_path))
+        context.name = 'test_context'
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with shelve.open(str(tmp_path / 'test_context.timetracker')) as db:
+            db['weblog'] = {2: ExecutionState(2, now, now, 'abnormal exit')}
+            db['weblog_stage_failures'] = {
+                2: ExecutionState(2, now, now, 'abnormal exit'),
+                1: ExecutionState(1, now, now, 'abnormal exit'),
+            }
+            db['weblog_renderer_failures'] = {
+                source: ExecutionState(source, now, now, 'abnormal exit')
+                for source in ('renderer: T2_1DetailsRenderer', 'generator: resource copying')
+            }
+        assert regression.weblog_rendering_failures(context) == [
+            1,
+            2,
+            'generator: resource copying',
+            'renderer: T2_1DetailsRenderer',
+        ]
+
+    @pytest.mark.parametrize('nonstage', [False, True])
     @mock.patch('pipeline.infrastructure.renderer.regression.errorexit_present', return_value=False)
     @mock.patch('pipeline.infrastructure.renderer.regression.manifest_present', return_value=True)
     @mock.patch('pipeline.infrastructure.renderer.regression.missing_directories', return_value=[])
     @mock.patch('tests.testing_utils.pytest.fail')
     def test_sanity_check_fails_on_weblog_errors(
-        self, mock_fail, mock_missing_dirs, mock_manifest, mock_errorexit, tmp_path: Path
+        self, mock_fail, mock_missing_dirs, mock_manifest, mock_errorexit, tmp_path: Path, nonstage: bool
     ) -> None:
         """Test that __do_sanity_checks raises pytest.fail when weblog rendering fails."""
         output_dir = str(tmp_path)
@@ -332,6 +355,12 @@ class TestWeblogRenderingFailureDetection:
                 5: ExecutionState(stage=5, start=now, end=now, state='abnormal exit'),
             }
 
+        if nonstage:
+            with shelve.open(db_path) as db:
+                del db['weblog']
+                source = 'renderer: T2_1DetailsRenderer'
+                db['weblog_renderer_failures'] = {source: ExecutionState(source, now, now, 'abnormal exit')}
+
         # Call the sanity check method
         tester._PipelineTester__do_sanity_checks(mock_context)
 
@@ -339,5 +368,8 @@ class TestWeblogRenderingFailureDetection:
         mock_fail.assert_called()
         call_args = mock_fail.call_args[0][0]
         assert 'Weblog rendering failed' in call_args
-        assert '2' in call_args
-        assert '5' in call_args
+        if nonstage:
+            assert 'renderer: T2_1DetailsRenderer' in call_args
+        else:
+            assert 'stage 2' in call_args
+            assert 'stage 5' in call_args

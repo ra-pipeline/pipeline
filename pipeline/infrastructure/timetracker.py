@@ -2,6 +2,8 @@
 The timetracker module contains classes that track execution duration based on
 the reception of lifecycle events.
 """
+from __future__ import annotations
+
 import collections
 import datetime
 import json
@@ -9,14 +11,24 @@ import os
 import shelve
 import traceback
 
-from . import eventbus
-from . import logging
-from . import utils
-from .eventbus import ContextLifecycleEvent, ContextCreatedEvent, ContextResumedEvent
-from .eventbus import ResultLifecycleEvent, ResultAcceptingEvent, ResultAcceptedEvent, ResultAcceptErrorEvent
-from .eventbus import TaskLifecycleEvent, TaskStartedEvent, TaskCompleteEvent, TaskAbnormalExitEvent
-from .eventbus import WebLogStageLifecycleEvent, WebLogStageRenderingStartedEvent, WebLogStageRenderingCompleteEvent, \
-    WebLogStageRenderingAbnormalExitEvent
+from . import eventbus, logging, utils
+from .eventbus import (
+    ContextCreatedEvent,
+    ContextLifecycleEvent,
+    ContextResumedEvent,
+    ResultAcceptedEvent,
+    ResultAcceptErrorEvent,
+    ResultAcceptingEvent,
+    ResultLifecycleEvent,
+    TaskAbnormalExitEvent,
+    TaskCompleteEvent,
+    TaskLifecycleEvent,
+    TaskStartedEvent,
+    WebLogStageLifecycleEvent,
+    WebLogStageRenderingAbnormalExitEvent,
+    WebLogStageRenderingCompleteEvent,
+    WebLogStageRenderingStartedEvent,
+)
 from .mpihelpers import MPIEnvironment
 
 LOG = logging.get_logger(__name__)
@@ -45,12 +57,14 @@ class TaskTimeTracker:
         # shelve will add .db suffix to this filename
         self.db_path = os.path.join(output_dir, f'{context_name}.timetracker')
         self.json_path = os.path.join(output_dir, f'{context_name}.timetracker.json')
+        eventbus.subscribe(self.on_weblog_failure, eventbus.WebLogRenderingAbnormalExitEvent.topic)
         eventbus.subscribe(self.on_task_lifecycle_event, TaskLifecycleEvent.topic)
         eventbus.subscribe(self.on_weblog_stage_lifecycle_event, WebLogStageLifecycleEvent.topic)
         eventbus.subscribe(self.on_result_lifecycle_event, ResultLifecycleEvent.topic)
 
     def unsubscribe(self) -> None:
         """Unsubscribe all pubsub callbacks to allow this instance to be garbage collected."""
+        eventbus.unsubscribe(self.on_weblog_failure, eventbus.WebLogRenderingAbnormalExitEvent.topic)
         eventbus.unsubscribe(self.on_task_lifecycle_event, TaskLifecycleEvent.topic)
         eventbus.unsubscribe(self.on_weblog_stage_lifecycle_event, WebLogStageLifecycleEvent.topic)
         eventbus.unsubscribe(self.on_result_lifecycle_event, ResultLifecycleEvent.topic)
@@ -97,10 +111,28 @@ class TaskTimeTracker:
         if export_on and isinstance(event, export_on):
             self.export()
 
-    def on_weblog_stage_lifecycle_event(self, event: WebLogStageLifecycleEvent):
+    def _record_weblog_failure(self, source: int | str, db_key: str) -> None:
+        """Retain failures independently of subsequent rendering attempts."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        try:
+            with shelve.open(self.db_path, writeback=True) as db:
+                if db_key not in db:
+                    db[db_key] = {}
+                db[db_key][source] = ExecutionState(source, now, now, 'abnormal exit')
+        except OSError:
+            LOG.exception('Unable to record weblog rendering failure for %s', source)
+
+    def on_weblog_failure(self, event: eventbus.WebLogRenderingAbnormalExitEvent) -> None:
+        """Record failures outside the stage renderer."""
+        if event.context_name == self.context_name:
+            self._record_weblog_failure(event.source, 'weblog_renderer_failures')
+
+    def on_weblog_stage_lifecycle_event(self, event: WebLogStageLifecycleEvent) -> None:
         """
         Callback function for weblog stage rendering lifecycle events.
         """
+        if event.context_name == self.context_name and isinstance(event, WebLogStageRenderingAbnormalExitEvent):
+            self._record_weblog_failure(event.stage_number, 'weblog_stage_failures')
         self.on_lifecycle_event(event, 'weblog', WebLogStageRenderingStartedEvent, (WebLogStageRenderingCompleteEvent, WebLogStageRenderingAbnormalExitEvent))
 
     def on_task_lifecycle_event(self, event: TaskLifecycleEvent):
