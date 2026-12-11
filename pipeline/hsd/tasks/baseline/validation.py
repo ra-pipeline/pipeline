@@ -18,8 +18,9 @@ import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.vdp as vdp
 from pipeline.domain import DataType
 from pipeline.domain.datatable import DataTableIndexer
+from pipeline.hsd.tasks import common
+from pipeline.hsd.tasks.common import utils as sdutils
 from . import rules
-from .. import common
 from .typing import ClusteringResult, DetectedLineList, LineWindow
 
 if TYPE_CHECKING:
@@ -670,6 +671,10 @@ class ValidateLineRaster(basetask.StandardTaskTemplate):
                 yield datatable.getcell(colname, j)
         ras = np.fromiter(_g('OFS_RA'), dtype=np.float64)
         decs = np.fromiter(_g('OFS_DEC'), dtype=np.float64)
+
+        # rewrap RA
+        ras = sdutils.rewrap_angle(ras)
+
         PosList = np.asarray([ras, decs])
         ProcEndTime = time.time()
         LOG.info('Clustering: Initialization End: Elapsed time = %s sec', ProcEndTime - ProcStartTime)
