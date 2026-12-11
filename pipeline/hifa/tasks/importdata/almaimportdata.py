@@ -149,6 +149,12 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
                 Options: ``'automatic'``, ``'true'``, ``'false'``, ``True``, ``False``
 
                 Default: ``None`` (equivalent to ``False``)
+
+            exclude_spw: Spectral windows to exclude during ``importasdm``
+                conversion. Pass ``''`` to disable exclusion and import all
+                spectral windows.
+
+                Default: ``None`` (equivalent to ``'*#SQLD'``)
         """
         super().__init__(context, vis=vis, output_dir=output_dir, asis=asis,
                          process_caldevice=process_caldevice, session=session,

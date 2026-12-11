@@ -1,5 +1,3 @@
-from packaging.version import InvalidVersion, parse
-
 import pipeline.h.tasks.restoredata.restoredata as restoredata
 import pipeline.infrastructure.callibrary as callibrary
 import pipeline.infrastructure as infrastructure
@@ -12,17 +10,18 @@ LOG = infrastructure.get_logger(__name__)
 
 # Pipeline versions prior to this cutoff imported SQLD rows into MAIN, so
 # restoredata must also import full ASDMs to match archived flagversions.
-_EXCLUDE_SQLD_CUTOFF = parse('2026.3.0.49')
+_EXCLUDE_SQLD_CUTOFF = '2026.3.0.49'
 
 
 class ALMARestoreDataInputs(restoredata.RestoreDataInputs):
     # PIPE-2794/PIPE-2799: Added Pointing to retrieve ASDM_POINTING table for offset information (PIPE-2067)
     asis = vdp.VisDependentProperty(
         default='SBSummary ExecBlock Antenna Annotation Station Receiver Source CalAtmosphere CalWVR CalPointing Pointing')
+    exclude_spw = vdp.VisDependentProperty(default=None, null_input=[])
 
     # docstring and type hints: supplements hifa_restoredata
     def __init__(self, context, copytoraw=None, products_dir=None, rawdata_dir=None, output_dir=None, session=None,
-                 vis=None, bdfflags=None, lazy=None, asis=None, ocorr_mode=None):
+                 vis=None, bdfflags=None, lazy=None, asis=None, ocorr_mode=None, exclude_spw=None):
         """Initialize Inputs.
 
         Args:
@@ -88,11 +87,18 @@ class ALMARestoreDataInputs(restoredata.RestoreDataInputs):
 
                 Example: ``ocorr_mode='ca'``
 
+            exclude_spw: Spectral windows to exclude during ``importasdm``
+                conversion. ``None`` selects ``'*#SQLD'`` or ``''`` based on the
+                manifest ``pipeline_version``; pass ``''`` to force full ASDM import.
+
+                Default: ``None``.
+
         """
         super().__init__(context, copytoraw=copytoraw, products_dir=products_dir,
                          rawdata_dir=rawdata_dir, output_dir=output_dir, session=session,
                          vis=vis, bdfflags=bdfflags, lazy=lazy, asis=asis,
                          ocorr_mode=ocorr_mode)
+        self.exclude_spw = exclude_spw
 
 
 @task_registry.set_equivalent_casa_task('hifa_restoredata')
@@ -104,25 +110,7 @@ class ALMARestoreData(restoredata.RestoreData):
     def _do_importasdm(self, sessionlist, vislist):
         inputs = self.inputs
 
-        pipemanifest = self._do_get_manifest('*pipeline_manifest.xml', '*cal*pipeline_manifest.xml')
-        _, pipeline_version, _ = self._extract_casa_pipeline_version(pipemanifest)
-        exclude_spw = ''
-        if pipeline_version is None:
-            LOG.info('No pipeline_version found in manifest; importing full ASDM for flagversion compatibility')
-        else:
-            try:
-                if parse(pipeline_version) >= _EXCLUDE_SQLD_CUTOFF:
-                    exclude_spw = '*#SQLD'
-                else:
-                    LOG.info(
-                        'Original pipeline version %r predates SQLD exclusion; importing full ASDM for flagversion compatibility',
-                        pipeline_version,
-                    )
-            except InvalidVersion:
-                LOG.warning(
-                    'Unable to parse pipeline_version %r from manifest; importing full ASDM for flagversion compatibility',
-                    pipeline_version,
-                )
+        exclude_spw = self._get_exclude_spw_from_manifest(_EXCLUDE_SQLD_CUTOFF)
 
         container = vdp.InputsContainer(
             almaimportdata.ALMAImportData,

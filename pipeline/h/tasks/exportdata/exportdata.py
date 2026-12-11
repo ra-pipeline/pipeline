@@ -1165,6 +1165,17 @@ class ExportData(basetask.StandardTaskTemplate):
 
         return os.path.basename(out_casalog_file)
 
+    @staticmethod
+    def _get_import_exclude_spw(context, result_types, default='*#SQLD'):
+        """Return exclude_spw from import/restore results when it differs from default."""
+        for proxy in context.results:
+            result = proxy.read()
+            if isinstance(result, basetask.ResultsList) and result and isinstance(result[0], result_types):
+                exclude_spw = result.inputs.get('exclude_spw')
+                if exclude_spw is not None and exclude_spw != default:
+                    return exclude_spw
+        return None
+
     def _export_casa_restore_script(self, context, script_name, products_dir, oussid, vislist, session_list):
         """Save the CASA restore script."""
         script_file = os.path.join(context.report_dir, script_name)

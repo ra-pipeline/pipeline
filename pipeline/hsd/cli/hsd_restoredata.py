@@ -4,7 +4,7 @@ import pipeline.h.cli.utils as utils
 # docstring and type hints: inherits from hsd.tasks.restoredata.restoredata.SDRestoreDataInputs.__init__
 @utils.cli_wrapper
 def hsd_restoredata(vis=None, session=None, products_dir=None, copytoraw=None, rawdata_dir=None, lazy=None,
-                    bdfflags=None, ocorr_mode=None, asis=None, hm_rasterscan=None):
+                    bdfflags=None, ocorr_mode=None, asis=None, hm_rasterscan=None, exclude_spw=None):
     """Restore flagged and calibrated single-dish MeasurementSets from archived pipeline products.
 
     Restores flagged and calibrated MeasurementSets from archived ASDMs and pipeline flagging and

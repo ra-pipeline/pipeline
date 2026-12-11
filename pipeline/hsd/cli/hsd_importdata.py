@@ -4,7 +4,8 @@ import pipeline.h.cli.utils as utils
 # docstring and type hints: inherits from hsd.tasks.importdata.importdata.SDImportDataInputs.__init__
 @utils.cli_wrapper
 def hsd_importdata(vis=None, session=None, hm_rasterscan=None, parallel=None, asis=None, process_caldevice=None, overwrite=None,
-                   nocopy=None, bdfflags=None, datacolumns=None, lazy=None, with_pointing_correction=None, createmms=None):
+                   nocopy=None, bdfflags=None, datacolumns=None, lazy=None, with_pointing_correction=None, createmms=None,
+                   exclude_spw=None):
     """Import ASDM/MS data into the single-dish pipeline context.
 
     Loads the specified visibility data into the pipeline context, unpacking and/or converting it
