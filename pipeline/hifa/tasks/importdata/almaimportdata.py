@@ -210,8 +210,7 @@ class SerialALMAImportData(importdata.ImportData):
             if fluxservice in ('FIRSTURL', 'BACKUPURL'):
                 client = dbfluxes.FluxServiceClient(service_url)
                 xml_results, qastatus = dbfluxes.get_setjy_results(observing_run.measurement_sets, client=client)
-                if client.status == 'BACKUPURL':
-                    fluxservice = 'BACKUPURL'
+                fluxservice = client.status
             else:
                 xml_results = fluxes.get_setjy_results(observing_run.measurement_sets)
                 qastatus = None

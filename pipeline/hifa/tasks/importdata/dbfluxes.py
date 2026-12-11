@@ -11,7 +11,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.client import IncompleteRead
+from http.client import HTTPException, IncompleteRead
 from typing import TYPE_CHECKING, Any
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
@@ -61,11 +61,12 @@ class FluxServiceClient:
             backup_url if self.service_url == primary_url and backup_url != primary_url else None
         )
         self._status: str = 'BACKUPURL' if self.service_url == backup_url and backup_url != primary_url else 'FIRSTURL'
+        self._query_failed: bool = False
 
     @property
     def status(self) -> str:
-        """QA service status for the current endpoint."""
-        return self._status
+        """QA service status, retaining any query that exhausted available endpoints."""
+        return 'FAIL' if self._query_failed else self._status
 
     def query(self, obs_time: datetime.datetime, frequency: str, sourcename: str) -> dict[str, str | None]:
         """Query the selected service and retain a successful backup endpoint.
@@ -80,17 +81,22 @@ class FluxServiceClient:
 
         Raises:
             OSError: If the available endpoints cannot be reached.
-            IncompleteRead: If the available endpoints return truncated responses.
+            HTTPException: If the available endpoints return invalid or truncated HTTP responses.
             ExpatError: If the available endpoints return malformed XML.
             FluxServiceResponseError: If the available endpoints return unusable catalogue structures.
         """
         try:
             return fluxservice(self.service_url, obs_time, frequency, sourcename)
-        except (OSError, IncompleteRead, ExpatError, FluxServiceResponseError):
+        except (OSError, HTTPException, ExpatError, FluxServiceResponseError):
             if self._backup_url is None:
+                self._query_failed = True
                 raise
             LOG.warning('Flux query failed at %s; trying backup %s.', self.service_url, self._backup_url)
-            result = fluxservice(self._backup_url, obs_time, frequency, sourcename)
+            try:
+                result = fluxservice(self._backup_url, obs_time, frequency, sourcename)
+            except (OSError, HTTPException, ExpatError, FluxServiceResponseError):
+                self._query_failed = True
+                raise
             self.service_url = self._backup_url
             self._backup_url = None
             self._status = 'BACKUPURL'
@@ -297,6 +303,7 @@ def fluxservice(
     Raises:
         OSError: If all attempts to contact or read from the service fail.
         IncompleteRead: If all attempts to read the full response fail.
+        HTTPException: If the service returns an invalid HTTP response.
         ExpatError: If the service response cannot be parsed as XML.
         FluxServiceResponseError: If the response has no catalogue row or an invalid status code.
         ValueError: If retries or retry_delay is negative.
@@ -420,7 +427,7 @@ def query_online_catalogue(
             client = FluxServiceClient(flux_url)
         fluxdict = client.query(obs_time, freq_hz, source_name)
         flux_url = client.service_url
-    except (OSError, IncompleteRead, ExpatError, FluxServiceResponseError) as exc:
+    except (OSError, HTTPException, ExpatError, FluxServiceResponseError) as exc:
         LOG.warning('Unable to retrieve catalogue flux for source %s spw %s: %s', source_name, spw.id, exc)
         # error contacting service
         return flux_url, '0.0', '0', None, None, None

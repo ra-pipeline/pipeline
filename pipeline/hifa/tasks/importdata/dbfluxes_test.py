@@ -7,7 +7,7 @@ import copy
 import datetime
 import ssl
 import urllib.error
-from http.client import IncompleteRead
+from http.client import BadStatusLine, IncompleteRead, LineTooLong
 from io import BytesIO
 from unittest import mock
 
@@ -456,6 +456,29 @@ def test_invalid_actual_responses_preserve_local_flux(flux_data: FluxData) -> No
     assert urlopen.call_count == 2
 
 
+@pytest.mark.parametrize('error', [BadStatusLine('invalid status'), LineTooLong('status line')])
+@pytest.mark.parametrize('backup_usable', [False, True])
+def test_http_protocol_errors_fail_over_or_preserve_local_flux(
+    flux_data: FluxData, error: Exception, backup_usable: bool
+) -> None:
+    """Malformed HTTP responses switch endpoints without retrying the same endpoint."""
+    ms, source, measurements = flux_data
+    client = dbfluxes.FluxServiceClient(PRIMARY_URL)
+    backup_response = BytesIO(CATALOGUE_XML) if backup_usable else error
+    with (
+        mock.patch.object(dbfluxes.utils, 'get_epoch_as_datetime', return_value=dbfluxes.TEST_OBS_TIME),
+        mock.patch.object(dbfluxes.urllib.request, 'urlopen', side_effect=[error, backup_response]) as urlopen,
+        mock.patch.object(dbfluxes.time, 'sleep') as sleep,
+    ):
+        results, qacodes = dbfluxes.add_catalogue_fluxes(measurements, ms, client=client)
+
+    assert [call.args[0].full_url.split('?')[0] for call in urlopen.call_args_list] == [PRIMARY_URL, BACKUP_URL]
+    sleep.assert_not_called()
+    assert client.status == ('BACKUPURL' if backup_usable else 'FAIL')
+    assert (results[source][0] is measurements[source][0]) == (not backup_usable)
+    assert qacodes == []
+
+
 def test_no_catalogue_measurement_does_not_trigger_failover(flux_data: FluxData) -> None:
     """A legitimate no-measurement status uses local flux without switching endpoints."""
     ms, source, measurements = flux_data
@@ -470,6 +493,7 @@ def test_no_catalogue_measurement_does_not_trigger_failover(flux_data: FluxData)
     assert results[source][0] is measurements[source][0]
     assert qacodes == [{'source': source, 'status_code': '4', 'clarification': None}]
     assert client.service_url == PRIMARY_URL
+    assert client.status == 'FIRSTURL'
     urlopen.assert_called_once()
 
 
@@ -481,20 +505,35 @@ def test_client_does_not_redirect_backup_or_custom_endpoints(service_url: str) -
         with pytest.raises(OSError):
             client.query(dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc')
     query.assert_called_once_with(service_url, dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc')
+    assert client.status == 'FAIL'
 
 
-def test_client_retains_primary_when_backup_also_fails() -> None:
-    """Only retain a backup endpoint after it returns a usable response."""
+@pytest.mark.parametrize(
+    'error',
+    [
+        OSError('unavailable'),
+        IncompleteRead(b'partial', 10),
+        BadStatusLine('invalid status'),
+        LineTooLong('status line'),
+        dbfluxes.ExpatError('invalid XML'),
+        dbfluxes.FluxServiceResponseError('missing catalogue row'),
+    ],
+)
+@pytest.mark.parametrize('recover_on_backup', [False, True])
+def test_client_retains_failure_after_later_success(error: Exception, recover_on_backup: bool) -> None:
+    """A later successful query cannot clear an earlier local fallback due to service failure."""
     client = dbfluxes.FluxServiceClient(PRIMARY_URL)
-    with mock.patch.object(
-        dbfluxes, 'fluxservice', side_effect=[OSError('primary down'), OSError('backup down'), {'statuscode': '0'}]
-    ) as query:
-        with pytest.raises(OSError, match='backup down'):
+    responses = [error, error] + ([error] if recover_on_backup else []) + [{'statuscode': '0'}]
+    with mock.patch.object(dbfluxes, 'fluxservice', side_effect=responses) as query:
+        with pytest.raises(type(error)):
             client.query(dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc')
+        assert client.status == 'FAIL'
         assert client.query(dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc') == {'statuscode': '0'}
 
-    assert [call.args[0] for call in query.call_args_list] == [PRIMARY_URL, BACKUP_URL, PRIMARY_URL]
-    assert client.status == 'FIRSTURL'
+    expected_urls = [PRIMARY_URL, BACKUP_URL, PRIMARY_URL] + ([BACKUP_URL] if recover_on_backup else [])
+    assert [call.args[0] for call in query.call_args_list] == expected_urls
+    assert client.service_url == (BACKUP_URL if recover_on_backup else PRIMARY_URL)
+    assert client.status == 'FAIL'
 
 
 def test_client_does_not_repeat_identical_endpoints() -> None:
@@ -505,6 +544,7 @@ def test_client_does_not_repeat_identical_endpoints() -> None:
         with pytest.raises(OSError):
             client.query(dbfluxes.TEST_OBS_TIME, '1e11', 'TestSrc')
     query.assert_called_once()
+    assert client.status == 'FAIL'
 
 
 @pytest.mark.parametrize('retries, delay', [(-1, 0.5), (2, -0.5)])

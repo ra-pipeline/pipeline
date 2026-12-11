@@ -11,6 +11,21 @@ from pipeline.hifa.tasks.importdata import almaimportdata
 from pipeline.infrastructure.launcher import Context
 
 
+@pytest.fixture(autouse=True)
+def offline_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use consistent synthetic endpoints and reject unexpected network access."""
+    monkeypatch.setattr(
+        almaimportdata.dbfluxes,
+        'get_flux_urls',
+        lambda: ('https://primary.test/sc/flux', 'https://backup.test/sc/flux'),
+    )
+    monkeypatch.setattr(
+        almaimportdata.dbfluxes.urllib.request,
+        'urlopen',
+        mock.Mock(side_effect=AssertionError('Unexpected HTTP request')),
+    )
+
+
 @pytest.fixture
 def context(tmp_path, monkeypatch, request):
     """Create an import context in the test's temporary directory."""
@@ -187,8 +202,21 @@ def test_get_fluxes_handles_unusable_response_after_successful_probe(context: Co
     ):
         result = obj._get_fluxes(context, observing_run)
 
-    assert result == ('BACKUPURL' if backup_usable else 'FIRSTURL', ['combined_result'], [])
+    assert result == ('BACKUPURL' if backup_usable else 'FAIL', ['combined_result'], [])
     assert [call.args[0].full_url.split('?')[0] for call in urlopen.call_args_list] == [primary_url] * 2 + [backup_url]
     exported_measurement = export.call_args.args[0][0].measurements[0][0]
     assert (exported_measurement is local_measurement) == (not backup_usable)
     assert context.observing_run is original_observing_run
+
+
+def test_prepare_defers_service_failure_until_weblog_export(context: Context) -> None:
+    """A failed catalogue query stops processing after the import weblog is exported."""
+    inputs = almaimportdata.ALMAImportDataInputs(context=context, dbservice=True)
+    obj = almaimportdata.SerialALMAImportData(inputs=inputs)
+    result = almaimportdata.ALMAImportDataResults()
+    result.fluxservice = 'FAIL'
+
+    with mock.patch.object(almaimportdata.importdata.ImportData, 'prepare', return_value=result):
+        assert obj.prepare() is result
+
+    assert 'Stopping after weblog export.' in result.tb
