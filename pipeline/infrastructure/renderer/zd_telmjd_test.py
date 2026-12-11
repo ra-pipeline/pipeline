@@ -24,72 +24,6 @@ MS_NAME = casa_tools.utils.resolve(
     "pl-unittest/uid___A002_Xc46ab2_X15ae_repSPW_spw16_17_small.ms"
 )
 
-# Expected zenith-distance values (degrees) after decimation onto the ~1s
-# target grid (PIPE-3189).
-# fmt: off
-_ZDS = [
-    22.674321225165677,
-    22.674773617423011,
-    22.675000172283028,
-    22.675453998443540,
-    22.675908780715012,
-    22.676364519041385,
-    22.677393423525434,
-    22.677852267574703,
-    22.678312066683262,
-    22.678772821793711,
-    22.679003557769615,
-    22.679465746275614,
-    22.680509162209933,
-    22.680741689156665,
-    22.681207459691386,
-    22.681440703265075,
-    22.681907905971624,
-    22.682376064232631,
-    22.682610501614711,
-    22.688258545305636,
-    22.688679320242041,
-    22.689100827039013,
-    22.689523063034240,
-    22.689946030812887,
-    22.690157788220976,
-    22.690794156299898,
-    22.691219314450919,
-    22.691645203171596,
-    22.692071821625476,
-    22.692499171364517,
-    22.692927249954650,
-    22.693356059749938,
-    22.693785598575307,
-    22.694431277260762,
-    22.694646867957381,
-    22.695078597629955,
-    22.695511056965412,
-    22.695944247268717,
-    22.696378165802447,
-    22.696812815221968,
-    22.697248193864752,
-    22.697684302500281,
-    22.698121140000090,
-    22.698777765665348,
-    22.698997004953945,
-    22.699436032600186,
-    22.699875788664055,
-    22.700316274742651,
-    22.700757489972187,
-    22.701199435409116,
-    22.701642109085881,
-    22.702085512886388,
-    22.702529645389504,
-    22.703197211678173,
-    22.703420097985255,
-    22.703866418269691,
-    22.704313467358521,
-    22.704761246043255,
-    22.705209752608432,
-]
-# fmt: on
-
 _TELMJDS = [
     "2017-09-11T06:22:06.192000+00:00",
     "2017-09-11T06:22:07.344000+00:00",
@@ -155,8 +89,6 @@ _TELMJDS = [
 
 _ZD_LEVEL_TOL = 1e-6  # deg, absorbs the constant offset a data refresh adds
 _ZD_PATTERN_TOL = 1e-7  # deg, checks the shape after the offset is removed
-_MEASURES_WINDOW = (58000.0, 58015.0)  # MJD around the observation date, 2017-09-11
-_CONFIRMED_MEASURES_FP = '0cb8a048ee5b8987'  # tables with which _ZDS passed; record again only with _ZDS
 
 
 def _level_and_pattern(actual, expected):
@@ -178,17 +110,85 @@ def ms():
 class TestZdTelmjd:
     """Verify that compute_zd_telmjd_for_ms produces expected values."""
 
+    # Expected zenith-distance values (degrees) after decimation onto the ~1s
+    # target grid (PIPE-3189).
+    # fmt: off
+    _ZDS = [
+        22.674321225165677,
+        22.674773617423011,
+        22.675000172283028,
+        22.675453998443540,
+        22.675908780715012,
+        22.676364519041385,
+        22.677393423525434,
+        22.677852267574703,
+        22.678312066683262,
+        22.678772821793711,
+        22.679003557769615,
+        22.679465746275614,
+        22.680509162209933,
+        22.680741689156665,
+        22.681207459691386,
+        22.681440703265075,
+        22.681907905971624,
+        22.682376064232631,
+        22.682610501614711,
+        22.688258545305636,
+        22.688679320242041,
+        22.689100827039013,
+        22.689523063034240,
+        22.689946030812887,
+        22.690157788220976,
+        22.690794156299898,
+        22.691219314450919,
+        22.691645203171596,
+        22.692071821625476,
+        22.692499171364517,
+        22.692927249954650,
+        22.693356059749938,
+        22.693785598575307,
+        22.694431277260762,
+        22.694646867957381,
+        22.695078597629955,
+        22.695511056965412,
+        22.695944247268717,
+        22.696378165802447,
+        22.696812815221968,
+        22.697248193864752,
+        22.697684302500281,
+        22.698121140000090,
+        22.698777765665348,
+        22.698997004953945,
+        22.699436032600186,
+        22.699875788664055,
+        22.700316274742651,
+        22.700757489972187,
+        22.701199435409116,
+        22.701642109085881,
+        22.702085512886388,
+        22.702529645389504,
+        22.703197211678173,
+        22.703420097985255,
+        22.703866418269691,
+        22.704313467358521,
+        22.704761246043255,
+        22.705209752608432,
+    ]
+    # fmt: on
+    _MEASURES_WINDOW = (58000.0, 58015.0)  # MJD around the observation date, 2017-09-11
+    _CONFIRMED_MEASURES_FP = '0cb8a048ee5b8987'  # tables with which _ZDS passed; record again only with _ZDS
+
     def test_zd_values(self, ms):
         """Check the level and the pattern of the zenith-distance series."""
         result = compute_zd_telmjd_for_ms(ms)
         field = result[3]
-        fingerprint = get_measures_fingerprint(_MEASURES_WINDOW)
-        offset, residual = _level_and_pattern(field['zd'], _ZDS)
+        fingerprint = get_measures_fingerprint(self._MEASURES_WINDOW)
+        offset, residual = _level_and_pattern(field['zd'], self._ZDS)
         message = (
             f'zd series mismatch: level offset {offset:.3e} deg '
             f'(tolerance {_ZD_LEVEL_TOL:.1e} deg), worst pattern residual '
             f'{residual:.3e} deg (tolerance {_ZD_PATTERN_TOL:.1e} deg), '
-            f'measures fingerprint {fingerprint} (confirmed-passing {_CONFIRMED_MEASURES_FP})'
+            f'measures fingerprint {fingerprint} (confirmed-passing {self._CONFIRMED_MEASURES_FP})'
         )
         assert abs(offset) < _ZD_LEVEL_TOL, message
         assert residual < _ZD_PATTERN_TOL, message
@@ -221,37 +221,37 @@ class TestZdSeriesChecks:
 
     def test_single_value_shift_breaks_the_pattern(self):
         """One value off by 1e-6 deg fails the pattern check."""
-        expected = list(_ZDS)
+        expected = list(TestZdTelmjd._ZDS)
         expected[10] += 1e-6
-        offset, residual = _level_and_pattern(_ZDS, expected)
+        offset, residual = _level_and_pattern(TestZdTelmjd._ZDS, expected)
         assert offset == pytest.approx(0.0, abs=1e-12), offset
         assert residual > _ZD_PATTERN_TOL, residual
 
     def test_uniform_shift_keeps_the_pattern(self):
         """A refresh that moves every value alike passes the pattern check."""
-        actual = [v + 1e-7 for v in _ZDS]
-        offset, residual = _level_and_pattern(actual, _ZDS)
+        actual = [v + 1e-7 for v in TestZdTelmjd._ZDS]
+        offset, residual = _level_and_pattern(actual, TestZdTelmjd._ZDS)
         assert offset == pytest.approx(1e-7, abs=1e-12), offset
         assert residual < _ZD_PATTERN_TOL, residual
         assert abs(offset) < _ZD_LEVEL_TOL, offset
 
     def test_timing_offset_breaks_the_level(self):
         """Timestamps off by 0.1 s move every value by about 4e-5 deg and fail the level check."""
-        actual = [v + 4e-5 for v in _ZDS]
-        offset, residual = _level_and_pattern(actual, _ZDS)
+        actual = [v + 4e-5 for v in TestZdTelmjd._ZDS]
+        offset, residual = _level_and_pattern(actual, TestZdTelmjd._ZDS)
         assert abs(offset) > _ZD_LEVEL_TOL, offset
         assert residual < _ZD_PATTERN_TOL, residual
 
     def test_adjacent_swap_breaks_the_pattern(self):
         """Two values paired with the wrong timestamps fail the pattern check."""
-        actual = list(_ZDS)
+        actual = list(TestZdTelmjd._ZDS)
         actual[23], actual[24] = actual[24], actual[23]
-        _, residual = _level_and_pattern(actual, _ZDS)
+        _, residual = _level_and_pattern(actual, TestZdTelmjd._ZDS)
         assert residual > _ZD_PATTERN_TOL, residual
 
     def test_pattern_tolerance_stays_below_the_pairing_signal(self):
         """The pattern check must stay far below the smallest step of the series."""
-        smallest_step = float(np.min(np.abs(np.diff(_ZDS))))
+        smallest_step = float(np.min(np.abs(np.diff(TestZdTelmjd._ZDS))))
         assert _ZD_PATTERN_TOL < smallest_step / 1000, (
             f'pattern tolerance {_ZD_PATTERN_TOL} deg is not below one '
             f'thousandth of the smallest step {smallest_step:.3e} deg'
