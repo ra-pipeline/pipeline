@@ -219,8 +219,17 @@ class ALMAExportData(exportdata.ExportData):
             if filename.endswith('.ms'):
                 filename, filext = os.path.splitext(filename)
             tmpvislist.append(filename)
-        task_string = "    hifa_restoredata (vis=%s, session=%s, ocorr_mode='%s')" % (tmpvislist, session_list,
-                                                                                      ocorr_mode)
+        from pipeline.h.tasks.importdata.importdata import ImportDataResults
+        from pipeline.h.tasks.restoredata.restoredata import RestoreDataResults
+
+        task_string = "    hifa_restoredata (vis=%s, session=%s, ocorr_mode='%s')" % (
+            tmpvislist,
+            session_list,
+            ocorr_mode,
+        )
+        exclude_spw = self._get_import_exclude_spw(context, (ImportDataResults, RestoreDataResults))
+        if exclude_spw is not None:
+            task_string = f'{task_string[:-1]}, exclude_spw={exclude_spw!r})'
 
         template = '''h_init()
 try:

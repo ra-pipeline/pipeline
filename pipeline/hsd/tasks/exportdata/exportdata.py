@@ -505,6 +505,9 @@ class SDExportData(exportdata.ExportData):
         hm_rasterscan = self._get_hm_rasterscan_value(context)
         args = collections.OrderedDict(vis=tmpvislist, session=session_list,
                                        ocorr_mode='ao', hm_rasterscan=hm_rasterscan)
+        exclude_spw = self._get_import_exclude_spw(context, (SDImportDataResults, SDRestoreDataResults))
+        if exclude_spw is not None:
+            args['exclude_spw'] = exclude_spw
         return self._export_casa_restore_script_template(context, script_name,
                                                          products_dir, oussid,
                                                          restore_task_name,

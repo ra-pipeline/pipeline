@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 
 LOG = infrastructure.logging.get_logger(__name__)
 
+# Pipeline versions prior to this cutoff imported SQLD rows into MAIN, so
+# restoredata must also import full ASDMs to match archived flagversions.
+_EXCLUDE_SQLD_CUTOFF = '2026.3.0.49'
+
 
 class SDRestoreDataInputs(restoredata.RestoreDataInputs):
     """SDRestoreDataInputs manages the inputs for the SDRestoreData task."""
@@ -33,14 +37,15 @@ class SDRestoreDataInputs(restoredata.RestoreDataInputs):
     asis = vdp.VisDependentProperty(default='SBSummary ExecBlock Annotation Antenna Station Receiver Source CalAtmosphere CalWVR SpectralWindow')
     ocorr_mode = vdp.VisDependentProperty(default='ao')
     hm_rasterscan = vdp.VisDependentProperty(default='time')
+    exclude_spw = vdp.VisDependentProperty(default=None, null_input=[])
 
     # docstring and type hints: supplements hsd_restoredata
     def __init__(self, context: Context, copytoraw: bool | None = None, products_dir: str | None = None,
                  rawdata_dir: str | None = None, output_dir: str | None = None, session: str | None = None,
                  vis: list[str] = None, bdfflags: bool | None = None, lazy: bool | None = None,
-                 asis: str | None = None, ocorr_mode: str | None = None, hm_rasterscan: str | None = None):
-        """
-        Initialise the Inputs, initialising any property values to those given here.
+                 asis: str | None = None, ocorr_mode: str | None = None, hm_rasterscan: str | None = None,
+                 exclude_spw: str | None = None):
+        """Initialise the Inputs, initialising any property values to those given here.
 
         Args:
             context: the pipeline Context state object
@@ -114,13 +119,19 @@ class SDRestoreDataInputs(restoredata.RestoreDataInputs):
 
                 Default: ``None`` (equivalent to ``'time'``)
 
+            exclude_spw: Spectral windows to exclude during ``importasdm``
+                conversion. ``None`` selects ``'*#SQLD'`` or ``''`` based on the
+                manifest ``pipeline_version``; pass ``''`` to force full ASDM import.
+
+                Default: ``None``
+
         """
         super().__init__(context, copytoraw=copytoraw, products_dir=products_dir,
                          rawdata_dir=rawdata_dir, output_dir=output_dir, session=session,
                          vis=vis, bdfflags=bdfflags, lazy=lazy, asis=asis,
                          ocorr_mode=ocorr_mode)
-
         self.hm_rasterscan = hm_rasterscan
+        self.exclude_spw = exclude_spw
 
 
 class SDRestoreDataResults(restoredata.RestoreDataResults):
@@ -228,9 +239,11 @@ class SDRestoreData(restoredata.RestoreData):
         # SDImportDataInputs operate in the scope of a single measurement set.
         # To operate in the scope of multiple MSes we must use an
         # InputsContainer.
+        exclude_spw = self._get_exclude_spw_from_manifest(_EXCLUDE_SQLD_CUTOFF)
         container = vdp.InputsContainer(importdata.SerialSDImportData, inputs.context, vis=vislist, session=sessionlist,
                                         save_flagonline=False, lazy=inputs.lazy, bdfflags=inputs.bdfflags,
-                                        asis=inputs.asis, ocorr_mode=inputs.ocorr_mode, hm_rasterscan=inputs.hm_rasterscan)
+                                        asis=inputs.asis, ocorr_mode=inputs.ocorr_mode, hm_rasterscan=inputs.hm_rasterscan,
+                                        exclude_spw=exclude_spw)
         importdata_task = importdata.SerialSDImportData(container)
         return self._executor.execute(importdata_task, merge=True)
 
