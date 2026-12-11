@@ -156,7 +156,7 @@ _TELMJDS = [
 _ZD_LEVEL_TOL = 1e-6  # deg, absorbs the constant offset a data refresh adds
 _ZD_PATTERN_TOL = 1e-7  # deg, checks the shape after the offset is removed
 _MEASURES_WINDOW = (58000.0, 58015.0)  # MJD around the observation date, 2017-09-11
-_MEASURES_FP = '0cb8a048ee5b8987'  # recorded with _ZDS; update only together with them
+_CONFIRMED_MEASURES_FP = '0cb8a048ee5b8987'  # tables with which _ZDS passed; record again only with _ZDS
 
 
 def _level_and_pattern(actual, expected):
@@ -188,7 +188,7 @@ class TestZdTelmjd:
             f'zd series mismatch: level offset {offset:.3e} deg '
             f'(tolerance {_ZD_LEVEL_TOL:.1e} deg), worst pattern residual '
             f'{residual:.3e} deg (tolerance {_ZD_PATTERN_TOL:.1e} deg), '
-            f'measures fingerprint {fingerprint} (recorded {_MEASURES_FP})'
+            f'measures fingerprint {fingerprint} (confirmed-passing {_CONFIRMED_MEASURES_FP})'
         )
         assert abs(offset) < _ZD_LEVEL_TOL, message
         assert residual < _ZD_PATTERN_TOL, message

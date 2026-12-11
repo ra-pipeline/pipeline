@@ -15,14 +15,11 @@ from .conversion import get_epoch_as_datetime
 __all__ = [
     "SOLAR_SYSTEM_MODELS_PATH",
     "IERS_TABLES_PATH",
-    "GEODETIC_TABLES",
-    "GEODETIC_COLUMNS",
     "get_file_md5",
     "get_iso_mtime",
     "get_solar_system_model_files",
     "get_filename_info",
     "get_object_info_string",
-    "get_measures_fingerprint",
     "IERSInfo",
     "from_mjd_to_datetime"
 ]
@@ -78,8 +75,8 @@ def get_object_info_string(ss_object: str, ss_path: str = SOLAR_SYSTEM_MODELS_PA
 
 
 # The geodetic tables that measures() reads for an observatory or AZELGEO calculation.
-GEODETIC_TABLES = ('IERSeop97', 'IERSpredict', 'TAI_UTC', 'Observatories')
-GEODETIC_COLUMNS = {
+_GEODETIC_TABLES = ('IERSeop97', 'IERSpredict', 'TAI_UTC', 'Observatories')
+_GEODETIC_COLUMNS = {
     'IERSeop97': ('dUT1', 'x', 'y'),
     'IERSpredict': ('dUT1', 'x', 'y'),
     'TAI_UTC': ('dUTC', 'Offset'),
@@ -116,10 +113,10 @@ def get_measures_fingerprint(
         geodetic_path = IERS_TABLES_PATH
     digest = hashlib.sha256()
     try:
-        for table_name in GEODETIC_TABLES:
+        for table_name in _GEODETIC_TABLES:
             with casa_tools.TableReader(os.path.join(geodetic_path, table_name)) as table:
                 mjd = None if table_name == 'Observatories' else table.getcol('MJD')
-                for column in GEODETIC_COLUMNS[table_name]:
+                for column in _GEODETIC_COLUMNS[table_name]:
                     values = table.getcol(column)
                     if mjd is not None:
                         values = [v for m, v in zip(mjd, values) if window[0] <= m <= window[1]]
