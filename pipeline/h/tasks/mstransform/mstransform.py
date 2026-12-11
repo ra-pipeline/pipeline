@@ -364,7 +364,7 @@ class Mstransform(sessionutils.ParallelTemplate):
         observing_run = self.inputs.context.observing_run
         if self.inputs.per_spw and self.inputs.per_field:
             valid_args_list_per_field_spw = []
-            do_regrid = sum(1 for args in valid_args_list if args.get('outframe') in ['LSRK', 'REST']) > 0
+            do_regrid = sum(1 for args in valid_args_list if args.get('outframe') in ['LSRK', 'SOURCE']) > 0
             if do_regrid:
                 vis_list = utils.deduplicate([args.get('vis') for args in valid_args_list])
                 frequency_config = configure_frequency(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import os
 import typing
 
 import numpy as np
@@ -50,6 +51,8 @@ def configure_frequency(
     # value: {"start": start_freq, "width": width, "nchan": nchan}
     transform_config = {}
     for source_name in target_sources:
+        outframe = "LSRK"
+
         # collect MS that contains the source specified as source_name
         target_ms_list = []
         for ms_obj in ms_list:
@@ -79,15 +82,14 @@ def configure_frequency(
 
                 # frame conversion to LSRK
                 target_source = [s for s in ms_obj.sources if s.name == source_name][0]
-                if target_source.is_eph_obj:
-                    print("Ephemeris source is not supported yet")
-                    continue
 
-                # frame conversion to LSRK
+                # frame conversion to LSRK/REST (SOURCE)
+                if target_source.is_eph_obj:
+                    outframe = "REST"
+
                 me.done()
                 # clear_time_cache()
                 me.doframe(me.observatory(ref_ms.antenna_array.name))
-                me.doframe(target_source.direction)
                 if is_single_dish:
                     field_intents = functools.reduce(
                         lambda x, y: x.union({y.obs_mode}),
@@ -107,9 +109,36 @@ def configure_frequency(
                     start_time = np.unique([f.time for f in target_source.fields])[0]
                 LOG.info(f"    DEBUG: {ms_obj.basename} {target_source.name} start_time {start_time} sec")
                 me.doframe(me.epoch(rf="UTC", v0=qa.quantity(start_time, "s")))
-                _max_freq = me.measure(v=me.frequency(rf="TOPO", v0=qa.quantity(max_topo_freq, "Hz")), rf="LSRK")["m0"]["value"]
-                _min_freq = me.measure(v=me.frequency(rf="TOPO", v0=qa.quantity(min_topo_freq, "Hz")), rf="LSRK")["m0"]["value"]
-                LOG.info(f"    DEBUG: {ms_obj.basename} {target_source.name} TOPO max {max_topo_freq}, LSRK max {_max_freq}, TOPO min {min_topo_freq}, LSRK min {_min_freq}")
+
+                if target_source.is_eph_obj:
+                    # set direction frame
+                    known_epehmeris_list = me.listcodes(me.direction())["extra"]
+                    name_upper = target_source.name.upper()
+                    if name_upper != "COMET" and name_upper in known_epehmeris_list:
+                        me.doframe(me.direction(name_upper))
+                    elif target_source.ephemeris_table:
+                        ephem_table_name = os.path.join(ms_obj.name, "FIELD", f"{target_source.ephemeris_table}.tab")
+                        me.framecomet(ephem_table_name)
+                        me.doframe(me.direction("COMET"))
+                    else:
+                        raise RuntimeError(f"Ephemeris source {target_source.name} is not known ephemeris nor has ephemeris table.")
+
+                    # set radial velocity frame
+                    with casa_tools.TableReader(os.path.join(ms_obj.name, "SOURCE")) as tb:
+                        source_id_col = tb.getcol("SOURCE_ID")
+                        spw_id_col = tb.getcol("SPECTRAL_WINDOW_ID")
+                        target_row = np.where(np.logical_and(source_id_col == target_source.id, spw_id_col == spw_id))[0]
+                        assert len(target_row) > 0
+                        vel_ref = tb.getcolkeyword("SYSVEL", "MEASINFO")["Ref"]
+                        vel_unit = tb.getcolkeyword("SYSVEL", "QuantumUnits")[0]
+                        vel_value = tb.getcell("SYSVEL", target_row[0])
+                        me.doframe(me.radialvelocity(rf=vel_ref, v0=qa.quantity(vel_value, vel_unit)))
+                else:
+                    me.doframe(target_source.direction)
+
+                _max_freq = me.measure(v=me.frequency(rf="TOPO", v0=qa.quantity(max_topo_freq, "Hz")), rf=outframe)["m0"]["value"]
+                _min_freq = me.measure(v=me.frequency(rf="TOPO", v0=qa.quantity(min_topo_freq, "Hz")), rf=outframe)["m0"]["value"]
+                LOG.info(f"    DEBUG: {ms_obj.basename} {target_source.name} TOPO max {max_topo_freq}, {outframe} max {_max_freq}, TOPO min {min_topo_freq}, {outframe} min {_min_freq}")
 
                 # retrieve overlapping frequency region
                 if max_lsrk_freq is None or _max_freq < max_lsrk_freq:
@@ -132,6 +161,7 @@ def configure_frequency(
             # store the configuration
             key = (source_name, vspw_id)
             transform_config[key] = {
+                "outframe": outframe,
                 "start": qa.quantity(start_freq, "Hz"),
                 "width": qa.quantity(width, "Hz"),
                 "nchan": nchan
