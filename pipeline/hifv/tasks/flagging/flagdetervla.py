@@ -683,7 +683,7 @@ class FlagDeterVLA(flagdeterbase.FlagDeterBase):
                 high_spws.append(spwList[ii][len(spwList[ii])-1])
 
         quanta = casa_tools.quanta
-        bandedge_hz = quanta.getvalue(quanta.convert('20MHz', 'Hz'))
+        bandedge_hz = quanta.getvalue(quanta.convert('20MHz', 'Hz')).item()
         topSPW_list = []
         bottomSPW_list = []
         LOG.info('Generating flag commands for 20MHz Band Edge flagging')

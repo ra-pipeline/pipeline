@@ -108,9 +108,10 @@ class Source:
     def proper_motion(self) -> str:
         """Return string representation of proper motion of the source."""
         qa = casa_tools.quanta
-        return '%.3e %.3e %s' % (qa.getvalue(self.pm_x),
-                                 qa.getvalue(self.pm_y),
-                                 qa.getunit(self.pm_x))
+        pm_x = qa.getvalue(self.pm_x).item()
+        pm_y = qa.getvalue(self.pm_y).item()
+        unit = qa.getunit(self.pm_x)
+        return f'{pm_x:.3e} {pm_y:.3e} {unit}'
 
     @property
     def ra(self) -> str:
