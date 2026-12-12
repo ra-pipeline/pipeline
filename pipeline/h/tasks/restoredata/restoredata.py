@@ -19,6 +19,8 @@ import shutil
 import tarfile
 import tempfile
 
+from packaging.version import InvalidVersion, parse
+
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.vdp as vdp
@@ -648,3 +650,30 @@ class RestoreData(basetask.StandardTaskTemplate):
             total_mpi_servers = None
 
         return casa_version, pipeline_version, total_mpi_servers
+
+    def _get_exclude_spw_from_manifest(self, cutoff_version: str, default_exclude_spw: str = '*#SQLD') -> str:
+        """Return explicit exclude_spw if provided, otherwise infer from manifest pipeline version."""
+        explicit_exclude_spw = getattr(self.inputs, 'exclude_spw', None)
+        if explicit_exclude_spw is not None:
+            LOG.info('Using explicit exclude_spw=%r', explicit_exclude_spw)
+            return explicit_exclude_spw
+
+        pipemanifest = self._do_get_manifest('*pipeline_manifest.xml', '*cal*pipeline_manifest.xml')
+        _, pipeline_version, _ = self._extract_casa_pipeline_version(pipemanifest)
+        if pipeline_version is None:
+            LOG.info('No pipeline_version found in manifest; importing full ASDM for flagversion compatibility')
+            return ''
+        try:
+            if parse(pipeline_version) >= parse(cutoff_version):
+                return default_exclude_spw
+        except InvalidVersion:
+            LOG.warning(
+                'Unable to parse pipeline_version %r from manifest; importing full ASDM for flagversion compatibility',
+                pipeline_version,
+            )
+            return ''
+        LOG.info(
+            'Original pipeline version %r predates SQLD exclusion; importing full ASDM for flagversion compatibility',
+            pipeline_version,
+        )
+        return ''

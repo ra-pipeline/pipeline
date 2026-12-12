@@ -39,6 +39,7 @@ class SDImportDataInputs(importdata.ImportDataInputs):
     ocorr_mode = vdp.VisDependentProperty(default='ao')
     with_pointing_correction = vdp.VisDependentProperty(default=True)
     createmms = vdp.VisDependentProperty(default='false')
+    exclude_spw = vdp.VisDependentProperty(default='*#SQLD', null_input=[None])
     hm_rasterscan = vdp.VisDependentProperty(default='time')
 
     parallel = sessionutils.parallel_inputs_impl()
@@ -61,7 +62,8 @@ class SDImportDataInputs(importdata.ImportDataInputs):
                  createmms: str | None = None,
                  ocorr_mode: str | None = None,
                  hm_rasterscan: str | None = None,
-                 parallel: str | bool | None = None):
+                 parallel: str | bool | None = None,
+                 exclude_spw: str | None = None):
         """Initialise SDImportDataInputs class.
 
         Args:
@@ -166,12 +168,19 @@ class SDImportDataInputs(importdata.ImportDataInputs):
                 Options: ``'automatic'``, ``'true'``, ``'false'``, ``True``, ``False``
 
                 Default: ``None`` (equivalent to ``'automatic'``)
+
+            exclude_spw: Spectral windows to exclude during ``importasdm``
+                conversion. Pass ``''`` to disable exclusion and import all
+                spectral windows.
+
+                Default: ``None`` (equivalent to ``'*#SQLD'``)
         """
         super().__init__(context, vis=vis, output_dir=output_dir, asis=asis,
                          process_caldevice=process_caldevice, session=session,
                          overwrite=overwrite, nocopy=nocopy, bdfflags=bdfflags, lazy=lazy,
                          save_flagonline=save_flagonline, createmms=createmms,
-                         ocorr_mode=ocorr_mode, datacolumns=datacolumns)
+                         ocorr_mode=ocorr_mode, datacolumns=datacolumns,
+                         exclude_spw=exclude_spw)
         self.with_pointing_correction = with_pointing_correction
         self.hm_rasterscan = hm_rasterscan
         self.parallel = parallel

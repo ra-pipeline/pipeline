@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pipeline.hsd.tasks.importdata.importdata as sd_importdata
 import pipeline.infrastructure as infrastructure
+import pipeline.infrastructure.vdp as vdp
 from pipeline.infrastructure import casa_tools, task_registry
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ class NROImportDataInputs(sd_importdata.SDImportDataInputs):
 
     This class extends importdata.ImportDataInputs.
     """
+
+    exclude_spw = vdp.VisDependentProperty(default='', null_input=[None])
 
     # docstring and type hints: supplements hsdn_importdata
     def __init__(

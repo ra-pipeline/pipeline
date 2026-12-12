@@ -4,7 +4,7 @@ import pipeline.h.cli.utils as utils
 # docstring and type hints: inherits from hifa.tasks.restoredata.almarestoredata.ALMARestoreDataInputs.__init__
 @utils.cli_wrapper
 def hifa_restoredata(vis=None, session=None, products_dir=None, copytoraw=None, rawdata_dir=None, lazy=None,
-                     bdfflags=None, ocorr_mode=None, asis=None):
+                     bdfflags=None, ocorr_mode=None, asis=None, exclude_spw=None):
     """Restore calibrated MeasurementSets from archived ASDMs and pipeline data products.
 
     Restores flagged and calibrated MeasurementSets from archived ASDMs and pipeline flagging and
