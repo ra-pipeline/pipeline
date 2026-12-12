@@ -4,7 +4,7 @@ import pipeline.h.cli.utils as utils
 # docstring and type hints: inherits from hifa.tasks.renorm.renorm.RenormInputs.__init__
 @utils.cli_wrapper
 def hifa_renorm(vis=None, createcaltable=None, threshold=None, spw=None, excludechan=None,
-                atm_auto_exclude=None, bwthreshspw=None, parallel=None):
+                atm_auto_exclude=None, bwthreshspw=None, parallel=None, fillcaltable=None):
     """Assess and optionally correct ALMA amplitude normalization errors caused by bright line emission.
 
     When bright astronomical lines are present in the autocorrelations of science targets, the ALMA
@@ -15,7 +15,8 @@ def hifa_renorm(vis=None, createcaltable=None, threshold=None, spw=None, exclude
     spectrum of the source.
     
     This task creates per-channel renormalization spectra (scaling spectra) and,
-    optionally, stores them in a Tsys-like calibration table to be applied during :func:`~pipeline.hif.cli.hif_applycal`.
+    optionally, stores solutions in a Tsys-like calibration table to be applied 
+    during :func:`~pipeline.hif.cli.hif_applycal`.
     (Prior to PL2024 the correction was applied by editing the MS directly.)
 
     The algorithm compares the autocorrelations of the bandpass calibrator (assumed line-free) to those
