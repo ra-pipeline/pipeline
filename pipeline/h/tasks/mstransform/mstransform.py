@@ -107,7 +107,7 @@ class MstransformInputs(vdp.StandardInputs):
     width = vdp.VisDependentProperty(default='')
     nchan = vdp.VisDependentProperty(default=-1)
     per_spw = vdp.VisDependentProperty(default=False)
-    per_field = vdp.VisDependentProperty(default=False)
+    per_source = vdp.VisDependentProperty(default=False)
 
     parallel = sessionutils.parallel_inputs_impl(default=False)
 
@@ -136,7 +136,7 @@ class MstransformInputs(vdp.StandardInputs):
         width: str | None = None,
         nchan: int | None = None,
         per_spw: bool | None = None,
-        per_field: bool | None = None,
+        per_source: bool | None = None,
         parallel: bool | str | None = None,
     ) -> None:
         """Initialize Inputs.
@@ -159,7 +159,7 @@ class MstransformInputs(vdp.StandardInputs):
             width: Width of output channel for regridding.
             nchan: Number of output channels for regridding.
             per_spw: If True, execute mstransform separately for each spectral window in spw.
-            per_field: If True, execute mstransform separately for each field in field.
+            per_source: If True, execute mstransform separately for each source.
             parallel: Process multiple MeasurementSets in parallel using the casampi framework.
         """
         super().__init__()
@@ -181,7 +181,7 @@ class MstransformInputs(vdp.StandardInputs):
         self.width = width
         self.nchan = nchan
         self.per_spw = per_spw
-        self.per_field = per_field
+        self.per_source = per_source
         self.parallel = parallel
 
     def to_casa_args(self) -> dict[str, Any]:
@@ -200,7 +200,7 @@ class MstransformInputs(vdp.StandardInputs):
         else:
             d['timeaverage'] = False
 
-        for key in ('parallel', 'per_spw', 'per_field'):
+        for key in ('parallel', 'per_spw', 'per_source'):
             d.pop(key, None)
 
         return d
@@ -362,8 +362,8 @@ class Mstransform(sessionutils.ParallelTemplate):
     def _expand_task_args(self, valid_args_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Hook to expand task arguments, e.g. for per-spw or per-field splitting."""
         observing_run = self.inputs.context.observing_run
-        if self.inputs.per_spw and self.inputs.per_field:
-            valid_args_list_per_field_spw = []
+        if self.inputs.per_spw and self.inputs.per_source:
+            valid_args_list_per_source_spw = []
             do_regrid = sum(1 for args in valid_args_list if args.get('outframe') in ['LSRK', 'SOURCE']) > 0
             if do_regrid:
                 vis_list = utils.deduplicate([args.get('vis') for args in valid_args_list])
@@ -380,7 +380,7 @@ class Mstransform(sessionutils.ParallelTemplate):
                 spw_value = args.get('spw')
                 field_value = args.get('field')
                 if spw_value is None or field_value is None:
-                    valid_args_list_per_field_spw.append(args)
+                    valid_args_list_per_source_spw.append(args)
                     continue
 
                 spw_list = [s.strip() for s in str(spw_value).split(',') if s.strip()]
@@ -388,13 +388,13 @@ class Mstransform(sessionutils.ParallelTemplate):
 
                 # there can be multiple fields with the same name
                 ms = observing_run.get_ms(args['vis'])
-                fields_per_name = collections.defaultdict(set)
+                fields_per_source_name = collections.defaultdict(set)
                 for field in field_list:
                     fields = ms.get_fields(field)
                     for f in fields:
-                        fields_per_name[utils.fieldname_clean(f.name)].add(f.id)
+                        fields_per_source_name[utils.fieldname_clean(f.source.name)].add(f.id)
 
-                for spw, (field_name, field_ids) in itertools.product(spw_list, fields_per_name.items()):
+                for spw, (source_name, field_ids) in itertools.product(spw_list, fields_per_source_name.items()):
                     args_field_spw = args.copy()
                     vspw_id = observing_run.real2virtual_spw_id(int(spw), ms)
                     sorted_field_ids = sorted(field_ids)
@@ -402,16 +402,16 @@ class Mstransform(sessionutils.ParallelTemplate):
                     args_field_spw['field'] = ",".join(map(str, sorted_field_ids))
                     args_field_spw['spw'] = spw
                     base, ext = os.path.splitext(args_field_spw['outputvis'])
-                    args_field_spw['outputvis'] = f'{base}.{field_name}.spw{spw}{ext}'
+                    args_field_spw['outputvis'] = f'{base}.{source_name}.spw{spw}{ext}'
                     if args.get('outframe') in ['LSRK', 'REST']:
                         freq_config = frequency_config.get((source_name, vspw_id))
                         args_field_spw['mode'] = "frequency"
                         args_field_spw['start'] = "{value}{unit}".format(**freq_config["start"])
                         args_field_spw['width'] = "{value}{unit}".format(**freq_config["width"])
                         args_field_spw['nchan'] = freq_config['nchan']
-                    valid_args_list_per_field_spw.append(args_field_spw)
-            if len(valid_args_list_per_field_spw) > 0:
-                return valid_args_list_per_field_spw
+                    valid_args_list_per_source_spw.append(args_field_spw)
+            if len(valid_args_list_per_source_spw) > 0:
+                return valid_args_list_per_source_spw
         elif self.inputs.per_spw:
             valid_args_list_per_spw = []
             for args in valid_args_list:
@@ -429,31 +429,31 @@ class Mstransform(sessionutils.ParallelTemplate):
                     valid_args_list_per_spw.append(args_spw)
 
             return valid_args_list_per_spw
-        elif self.inputs.per_field:
-            valid_args_list_per_field = []
+        elif self.inputs.per_source:
+            valid_args_list_per_source = []
             for args in valid_args_list:
                 field_value = args.get('field')
                 if field_value is None:
-                    valid_args_list_per_field.append(args)
+                    valid_args_list_per_source.append(args)
                     continue
 
                 ms = observing_run.get_ms(args['vis'])
                 field_list = [s.strip() for s in str(field_value).split(',') if s.strip()]
                 # there can be multiple fields with the same name
-                fields_per_name = collections.defaultdict(set)
+                fields_per_source_name = collections.defaultdict(set)
                 for field in field_list:
                     fields = ms.get_fields(field)
                     for f in fields:
-                        fields_per_name[utils.fieldname_clean(f.name)].add(f.id)
+                        fields_per_source_name[utils.fieldname_clean(f.source.name)].add(f.id)
 
-                for field_name, field_ids in fields_per_name.items():
+                for source_name, field_ids in fields_per_source_name.items():
                     args_field = args.copy()
                     args_field['field'] = ",".join(map(str, sorted(field_ids)))
                     base, ext = os.path.splitext(args_field['outputvis'])
-                    args_field['outputvis'] = f'{base}.{utils.fieldname_clean(field_name)}{ext}'
-                    valid_args_list_per_field.append(args_field)
+                    args_field['outputvis'] = f'{base}.{source_name}{ext}'
+                    valid_args_list_per_source.append(args_field)
 
-            return valid_args_list_per_field
+            return valid_args_list_per_source
 
         return valid_args_list
 
@@ -473,7 +473,7 @@ class Mstransform(sessionutils.ParallelTemplate):
 
         valid_args_list = self._expand_task_args(valid_args_list)
 
-        if inputs.per_spw or inputs.per_field:
+        if inputs.per_spw or inputs.per_source:
             LOG.info(
                 '%s will be executed per SPW/Field; the number of tasks to be executed is %d',
                 self.__class__.__name__,

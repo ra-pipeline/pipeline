@@ -129,7 +129,7 @@ class MstransformInputs(mstransform.MstransformInputs):
         chanbin=None,
         timebin=None,
         per_spw=None,
-        per_field=None,
+        per_source=None,
         parallel=None,
         mode=None,
         start=None,
@@ -192,7 +192,7 @@ class MstransformInputs(mstransform.MstransformInputs):
 
             per_spw: If True, execute mstransform separately for each spectral window in spw.
 
-            per_field: If True, execute mstransform separately for each field in field.
+            per_source: If True, execute mstransform separately for each source.
 
             parallel: Process multiple MeasurementSets in parallel using the casampi parallelization framework.
 
@@ -227,7 +227,7 @@ class MstransformInputs(mstransform.MstransformInputs):
             width=width,
             nchan=nchan,
             per_spw=per_spw,
-            per_field=per_field,
+            per_source=per_source,
             parallel=parallel,
         )
 
