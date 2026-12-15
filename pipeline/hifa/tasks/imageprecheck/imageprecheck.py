@@ -9,7 +9,7 @@ from pipeline.domain import DataType
 from pipeline.h.tasks.common.sensitivity import Sensitivity
 from pipeline.hifa.heuristics import imageprecheck
 from pipeline.hif.heuristics import imageparams_factory
-from pipeline.infrastructure import casa_tools
+from pipeline.infrastructure import casa_tools, exceptions
 from pipeline.infrastructure import task_registry
 
 LOG = infrastructure.get_logger(__name__)
@@ -168,7 +168,10 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
         parallel = inputs.parallel
 
         known_per_spw_cont_sensitivities_all_chan = context.per_spw_cont_sensitivities_all_chan
-        known_synthesized_beams = context.synthesized_beams
+        known_synthesized_beams = copy.deepcopy(context.synthesized_beams)
+        if calcsb:
+            # Reset the beam cache for later stages; the default-taper beams below do not use it
+            known_synthesized_beams = {'robust': None, 'uvtaper': None, 'recalc': True}
 
         imageprecheck_heuristics = imageprecheck.ImagePreCheckHeuristics(inputs)
 
@@ -289,6 +292,10 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
 
         # Get default heuristics uvtaper value
         default_uvtaper = image_heuristics.uvtaper()
+        if default_uvtaper:
+            raise exceptions.PipelineException(
+                f'Beam calculation in hifa_imageprecheck does not support a default uvtaper ({default_uvtaper})')
+
         beams = {(0.0, str(default_uvtaper), 'repBW'): None, \
                  (0.5, str(default_uvtaper), 'repBW'): None, \
                  (1.0, str(default_uvtaper), 'repBW'): None, \
