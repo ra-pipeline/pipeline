@@ -955,6 +955,35 @@ def _get_unflagged_counts_by_spw(caltable: str | None) -> dict[int, tuple[int, i
     return counts
 
 
+def _compute_baseband_spwmap(
+    ms: object,
+    spw: str = '',
+    caltable: str | None = None,
+    single_spw_per_baseband: bool = False,
+) -> list[int]:
+    """Compute a per-baseband CASA spwmap, optionally aborting for per-SPW caltables."""
+    all_spws = ms.get_spectral_windows(science_windows_only=False)
+    if not all_spws:
+        return []
+
+    max_spw_id = max(spw_obj.id for spw_obj in all_spws)
+    spwmap = list(range(max_spw_id + 1))
+    unflagged_counts = _get_unflagged_counts_by_spw(caltable)
+    present_spws = set(unflagged_counts)
+
+    for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
+        if single_spw_per_baseband and len(present_spws.intersection(bb_spws)) > 1:
+            return []
+        if unflagged_counts:
+            ref_spw = max(bb_spws, key=lambda sid: (*unflagged_counts.get(sid, (0, 0)), -sid))
+        else:
+            ref_spw = bb_spws[0]
+        for spwid in bb_spws:
+            spwmap[spwid] = ref_spw
+
+    return spwmap
+
+
 def get_vla_baseband_spwmap(ms: object, spw: str = '', caltable: str | None = None) -> list[int]:
     """Build a CASA spwmap mapping each science SPW to one reference SPW per baseband.
 
@@ -973,23 +1002,7 @@ def get_vla_baseband_spwmap(ms: object, spw: str = '', caltable: str | None = No
     Returns:
         List of target SPW IDs indexed by MS SPW ID.
     """
-    all_spws = ms.get_spectral_windows(science_windows_only=False)
-    if not all_spws:
-        return []
-
-    max_spw_id = max(spw_obj.id for spw_obj in all_spws)
-    spwmap = list(range(max_spw_id + 1))
-    unflagged_counts = _get_unflagged_counts_by_spw(caltable)
-
-    for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
-        if unflagged_counts:
-            ref_spw = max(bb_spws, key=lambda sid: (*unflagged_counts.get(sid, (0, 0)), -sid))
-        else:
-            ref_spw = bb_spws[0]
-        for spwid in bb_spws:
-            spwmap[spwid] = ref_spw
-
-    return spwmap
+    return _compute_baseband_spwmap(ms, spw=spw, caltable=caltable)
 
 
 def build_gaintable_spwmap(
@@ -1012,14 +1025,7 @@ def build_gaintable_spwmap(
     if not ktypecaltable or ktypecaltable not in gaintables:
         return []
 
-    unflagged_counts = _get_unflagged_counts_by_spw(ktypecaltable)
-    if unflagged_counts:
-        present_spws = set(unflagged_counts)
-        for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
-            if len(present_spws.intersection(bb_spws)) > 1:
-                return []
-
-    k_spwmap = get_vla_baseband_spwmap(ms, spw=spw, caltable=ktypecaltable)
+    k_spwmap = _compute_baseband_spwmap(ms, spw=spw, caltable=ktypecaltable, single_spw_per_baseband=True)
     if not k_spwmap:
         return []
 
