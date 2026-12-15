@@ -301,13 +301,19 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
         imsizes = {}
         sensitivities = []
         sensitivity_bandwidth = None
+
+        if reprBW_mode in ['nbin', 'repr_spw']:
+            repbw_beams = imageprecheck_heuristics.synthesized_beams(
+                image_heuristics, repr_field, str(repr_spw), robust_values_to_check, parallel=parallel)
+
+        aggbw_beams = imageprecheck_heuristics.synthesized_beams(
+            image_heuristics, repr_field, cont_spw, robust_values_to_check, parallel=parallel)
+
         for robust in robust_values_to_check:
             # Calculate nbin / reprBW sensitivity if necessary
             if reprBW_mode in ['nbin', 'repr_spw']:
 
-                beams[(robust, str(default_uvtaper), 'repBW')], known_synthesized_beams = image_heuristics.synthesized_beam(
-                    [(repr_field, 'TARGET')], str(repr_spw), robust=robust, uvtaper=default_uvtaper,
-                    known_beams=known_synthesized_beams, force_calc=calcsb, parallel=parallel, shift=True)
+                beams[(robust, str(default_uvtaper), 'repBW')] = repbw_beams[robust]
 
                 # If the beam is invalid, error and return.
                 if beams[(robust, str(default_uvtaper), 'repBW')] == 'invalid':
@@ -318,7 +324,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                 imsizes[(robust, str(default_uvtaper), 'repBW')] = image_heuristics.imsize(field_ids, cells[(robust, str(default_uvtaper), 'repBW')], primary_beam_size, centreonly=False, intent='TARGET')
 
                 try:
-                    sensitivity, eff_ch_bw, sens_bw, known_per_spw_cont_sensitivities_all_chan = \
+                    sensitivity, _, sens_bw, known_per_spw_cont_sensitivities_all_chan = \
                         image_heuristics.calc_sensitivities(inputs.vis, repr_field, 'TARGET', str(repr_spw), nbin, {}, 'cube', gridder, cells[(robust, str(default_uvtaper), 'repBW')], imsizes[(robust, str(default_uvtaper), 'repBW')], 'briggs', robust, default_uvtaper, True, known_per_spw_cont_sensitivities_all_chan, calcsb)
                     # Set calcsb flag to False since the first calculations of beam
                     # and sensitivity will have already reset the dictionaries.
@@ -359,9 +365,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         theoretical_sensitivity=None,
                         observed_sensitivity=None))
 
-            beams[(robust, str(default_uvtaper), 'aggBW')], known_synthesized_beams = image_heuristics.synthesized_beam(
-                [(repr_field, 'TARGET')], cont_spw, robust=robust, uvtaper=default_uvtaper,
-                known_beams=known_synthesized_beams, force_calc=calcsb, parallel=parallel, shift=True)
+            beams[(robust, str(default_uvtaper), 'aggBW')] = aggbw_beams[robust]
 
             # If the beam is invalid, error and return.
             if beams[(robust, str(default_uvtaper), 'aggBW')] == 'invalid':
