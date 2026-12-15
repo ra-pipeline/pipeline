@@ -74,12 +74,14 @@ class RenormInputs(vdp.StandardInputs):
     excludechan = vdp.VisDependentProperty(default={})
     atm_auto_exclude = vdp.VisDependentProperty(default=False)
     bwthreshspw = vdp.VisDependentProperty(default={})
+    fillcaltable = vdp.VisDependentProperty(default=False)
 
     parallel = sessionutils.parallel_inputs_impl()
 
     # docstring and type hints: supplements hifa_renorm
     def __init__(self, context, vis=None, createcaltable=None, threshold=None, spw=None,
-                 excludechan=None, atm_auto_exclude=None, bwthreshspw=None, caltable=None, parallel=None):
+                 excludechan=None, atm_auto_exclude=None, bwthreshspw=None, caltable=None, parallel=None,
+                 fillcaltable=None):
         """Initialize Inputs.
 
         Args:
@@ -146,6 +148,14 @@ class RenormInputs(vdp.StandardInputs):
 
                 Default: ``None`` (equivalent to ``antomatic``)
 
+            fillcaltable: If False (default), the renormalization cal table only holds
+                solutions for target/spectral window combinations where some field or
+                scan exceeds ``threshold``. If True, it also holds unity (1.0) solutions
+                for combinations that need no correction, including TDM windows. Only
+                has an effect when ``createcaltable=True``.
+
+                Example: ``fillcaltable=True``
+
         """
         super().__init__()
         self.context = context
@@ -158,6 +168,7 @@ class RenormInputs(vdp.StandardInputs):
         self.bwthreshspw = bwthreshspw
         self.caltable = caltable
         self.parallel = parallel
+        self.fillcaltable = fillcaltable
 
     @vdp.VisDependentProperty
     def caltable(self):
@@ -192,7 +203,8 @@ class SerialRenorm(basetask.StandardTaskTemplate):
             'excludechan': copy.deepcopy(inp.excludechan),  # create copy, PIPE-1612.
             'atm_auto_exclude': inp.atm_auto_exclude,
             'bwthreshspw': inp.bwthreshspw,
-            'caltable': inp.caltable
+            'caltable': inp.caltable,
+            'fill_cal_table': inp.fillcaltable,
         }
 
         # Call the ALMA renormalization function and collect its output in task
