@@ -33,6 +33,12 @@ PREHOOKS = []
 POSTHOOKS = []
 
 
+@functools.cache
+def _warn_plotms_disabled() -> None:
+    """Warn once per process that plotms outputs are placeholders."""
+    LOG.warning('Bypassing plotms (PIPELINE_DISABLE_PLOTMS); output images are placeholders')
+
+
 class FunctionArg:
     """
     Class to hold named function or method arguments
@@ -261,7 +267,8 @@ class JobRequest:
         try:
             if self.fn_name == 'plotms' and plotms.is_disabled():
                 arguments = {arg.name: arg.value for arg in self._positional + self._keyword}
-                LOG.warning('Bypassing plotms (PIPELINE_DISABLE_PLOTMS); output images are placeholders: %s', msg)
+                _warn_plotms_disabled()
+                LOG.debug('Bypassing plotms (PIPELINE_DISABLE_PLOTMS): %s', msg)
                 return plotms.create_placeholder(
                     plotfile=arguments.get('plotfile', ''), overwrite=arguments.get('overwrite', False)
                 )

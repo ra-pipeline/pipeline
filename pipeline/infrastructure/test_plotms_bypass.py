@@ -38,13 +38,104 @@ def infrastructure(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     backend = Mock(return_value='real plotms result')
 
     class Plotms:
-        def __call__(self, vis: str = '', plotfile: str = '', overwrite: bool = False) -> Any:
+        def __call__(
+            self,
+            vis: str = '',
+            plotfile: str = '',
+            overwrite: bool = False,
+            spw: str = '',
+            antenna: str = '',
+            field: str = '',
+            iteraxis: str = '',
+        ) -> Any:
             return backend(vis=vis, plotfile=plotfile, overwrite=overwrite)
 
     task = Plotms()
     monkeypatch.setitem(sys.modules, 'casaplotms', SimpleNamespace(plotms=task, __all__=['plotms']))
     monkeypatch.setitem(sys.modules, 'casatasks', SimpleNamespace(__all__=[]))
     return SimpleNamespace(plotms=load('plotms'), jobs=load('jobrequest'), task=task, backend=backend)
+
+
+@pytest.fixture
+def framework(infrastructure: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load the real iterator and merger with offline infrastructure dependencies."""
+    package = sys.modules[infrastructure.jobs.__package__]
+    root = ModuleType('pipeline')
+    root.infrastructure = package
+    monkeypatch.setitem(sys.modules, 'pipeline', root)
+    monkeypatch.setitem(sys.modules, 'pipeline.infrastructure', package)
+    monkeypatch.setitem(sys.modules, 'pipeline.infrastructure.jobrequest', infrastructure.jobs)
+    package.daskhelpers = Mock()
+    package.mpihelpers = Mock()
+    package.casa_tasks = SimpleNamespace(plotms=lambda **kw: infrastructure.jobs.JobRequest(infrastructure.task, **kw))
+    conversion = ModuleType(f'{package.__name__}.utils.conversion')
+    conversion.flatten = Mock()
+    conversion.safe_split = lambda value: value.split(',')
+    monkeypatch.setitem(sys.modules, conversion.__name__, conversion)
+    path = Path(__file__).resolve().parents[2] / 'pipeline' / 'infrastructure' / 'utils' / 'framework.py'
+    spec = importlib.util.spec_from_file_location(f'{package.__name__}.utils.framework', path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_bypass_warns_once(
+    infrastructure: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Warn on the first bypass and retain per-call details at DEBUG."""
+    monkeypatch.setenv('PIPELINE_DISABLE_PLOTMS', '1')
+    job = infrastructure.jobs.JobRequest(infrastructure.task, vis='test_small.ms')
+    with caplog.at_level(logging.DEBUG):
+        job.execute()
+        job.execute()
+        monkeypatch.delenv('PIPELINE_DISABLE_PLOTMS')
+        job.execute()
+        monkeypatch.setenv('PIPELINE_DISABLE_PLOTMS', '1')
+        job.execute()
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    debug = [record for record in caplog.records if record.levelno == logging.DEBUG and 'Bypassing' in record.message]
+    assert len(warnings) == 1
+    assert 'output images are placeholders' in warnings[0].message
+    assert len(debug) == 3
+
+
+@pytest.mark.parametrize('iteraxis', ['spw', 'antenna', 'field', None])
+@pytest.mark.parametrize('count', [1, 3])
+@pytest.mark.parametrize('preserve_existing', [False, True])
+def test_iterated_placeholders(
+    infrastructure: SimpleNamespace,
+    framework: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    iteraxis: str | None,
+    count: int,
+    preserve_existing: bool,
+) -> None:
+    """Keep every final plot and existing file without creating temporary images."""
+    monkeypatch.setenv('PIPELINE_DISABLE_PLOTMS', '1')
+    monkeypatch.chdir(tmp_path)
+    pairs = []
+    for index in range(count):
+        path = tmp_path / 'plots' / f'plot{index}.png'
+        kw = {iteraxis: str(index)} if iteraxis else {'spw': str(index)}
+        job = infrastructure.jobs.JobRequest(infrastructure.task, plotfile=str(path), **kw)
+        pairs.append((job, SimpleNamespace(abspath=str(path))))
+    existing = Path(pairs[0][1].abspath)
+    if preserve_existing:
+        existing.parent.mkdir()
+        existing.write_bytes(b'existing plot')
+    assert framework.plotms_iterate(pairs, iteraxis) == [wrapper for _, wrapper in pairs]
+    if preserve_existing:
+        assert existing.read_bytes() == b'existing plot'
+    assert set(tmp_path.rglob('*.png')) == {Path(wrapper.abspath) for _, wrapper in pairs}
+    for _, wrapper in pairs[1 if preserve_existing else 0 :]:
+        with Image.open(wrapper.abspath) as image:
+            assert image.format == 'PNG'
+    infrastructure.backend.assert_not_called()
+    framework.mpihelpers.SyncTask.assert_not_called()
+    framework.mpihelpers.AsyncTask.assert_not_called()
+    framework.daskhelpers.FutureTask.assert_not_called()
 
 
 @pytest.mark.parametrize('value', [None, '', '0', 'false', 'off'])
