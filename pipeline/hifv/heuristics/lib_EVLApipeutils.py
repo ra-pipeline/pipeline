@@ -1012,6 +1012,13 @@ def build_gaintable_spwmap(
     if not ktypecaltable or ktypecaltable not in gaintables:
         return []
 
+    unflagged_counts = _get_unflagged_counts_by_spw(ktypecaltable)
+    if unflagged_counts:
+        present_spws = set(unflagged_counts)
+        for bb_spws in get_vla_baseband_spw_groups(ms, spw=spw):
+            if len(present_spws.intersection(bb_spws)) > 1:
+                return []
+
     k_spwmap = get_vla_baseband_spwmap(ms, spw=spw, caltable=ktypecaltable)
     if not k_spwmap:
         return []

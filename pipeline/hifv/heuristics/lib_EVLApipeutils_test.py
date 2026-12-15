@@ -278,6 +278,28 @@ def test_do_bandpass_spwmap_propagation(mock_uvrange, mock_bandpass, tmp_path):
     assert mock_bandpass.call_args.kwargs['spwmap'] == [[], [0, 0, 2, 2], []]
 
 
+@patch('pipeline.hifv.heuristics.lib_EVLApipeutils.casa_tools.TableReader')
+def test_build_gaintable_spwmap_skips_per_spw_ktable(mock_table_reader, tmp_path):
+    """Test build_gaintable_spwmap returns [] when ktypecaltable has multiple SPWs per baseband."""
+    ktbl = tmp_path / 'per_spw_k.tbl'
+    ktbl.mkdir()
+    (ktbl / 'table.dat').touch()
+
+    mock_tb = MagicMock()
+    mock_tb.__enter__.return_value = mock_tb
+    mock_tb.colnames.return_value = ['SPECTRAL_WINDOW_ID', 'FLAG', 'ANTENNA1']
+    mock_tb.getcol.side_effect = lambda col: {
+        'SPECTRAL_WINDOW_ID': np.array([0, 1, 2, 3]),
+        'FLAG': np.zeros((2, 1, 4), dtype=bool),
+        'ANTENNA1': np.array([0, 0, 0, 0]),
+    }[col]
+    mock_table_reader.return_value = mock_tb
+
+    mock_ms = _make_mock_ms([0, 1, 2, 3], [[0, 1], [2, 3]])
+    tables = ['prior.tbl', str(ktbl), 'bpd.tbl']
+    assert build_gaintable_spwmap(mock_ms, tables, str(ktbl)) == []
+
+
 def test_circfeedpolcal_do_spwmap_delegates_to_baseband_spwmap():
     """Test Circfeedpolcal.do_spwmap handles non-contiguous SPWs via get_vla_baseband_spwmap."""
     mock_ms = _make_mock_ms([0, 1, 2, 3, 4], [[1, 2], [3, 4]])
