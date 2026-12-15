@@ -347,9 +347,11 @@ class Fluxboot(basetask.StandardTaskTemplate):
                                 gain_solint2 = self.inputs.context.evla['msinfo'][m.name].gain_solint2[band]
                                 LOG.info("Long solint = " + gain_solint2 + " for band {!s}".format(band))
 
+                                # PIPE-3044: use median normalization so RFI outliers do not skew solnorm=True
+                                # and over-clip good antennas
                                 self._do_gaincal(calMs, fluxflagtable, 'ap', [fluxphase],
                                                  solint=gain_solint2, minsnr=5.0, refAnt=refAnt, field=field.name,
-                                                 solnorm=True, append=append, fluxflag=True,
+                                                 solnorm=True, normtype='median', append=append, fluxflag=True,
                                                  vlassmode=vlassmode, spw=','.join(spwlist))
                     except KeyError as ex:
                         LOG.warning("No data found for {!s} band".format(ex))
@@ -1057,7 +1059,7 @@ class Fluxboot(basetask.StandardTaskTemplate):
 
     def _do_gaincal(self, calMs: str, caltable: str, calmode: str, gaintablelist: list[str],
                     solint: str = 'int', minsnr: float = 3.0, refAnt: str = None, field: str = '',
-                    solnorm: bool = False, append: bool = False,
+                    solnorm: bool = False, normtype: str = 'mean', append: bool = False,
                     fluxflag: bool = False, vlassmode: bool = False, spw: str = ''):
 
         m = self.inputs.context.observing_run.get_ms(self.inputs.vis)
@@ -1091,6 +1093,9 @@ class Fluxboot(basetask.StandardTaskTemplate):
                      'spwmap': [],
                      'uvrange': '',
                      'parang': True}
+
+        if solnorm and normtype:
+            task_args['normtype'] = normtype
 
         if field == '':
             calscanslist = list(map(int, scanids_perband.split(',')))
