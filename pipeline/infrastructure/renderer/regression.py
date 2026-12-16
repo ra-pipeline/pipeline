@@ -1123,46 +1123,39 @@ def errorexit_present(context: Context) -> bool:
     return len(errorexit_files) > 0
 
 
-def weblog_rendering_failures(context: Context) -> list[int]:
-    """
-    Check for weblog rendering failures by inspecting the timetracker database.
-
-    The timetracker records weblog rendering lifecycle events including abnormal exits.
-    This function reads the timetracker shelve database and identifies any stages where
-    weblog rendering terminated with 'abnormal exit' state.
+def weblog_rendering_failures(context: Context) -> list[int | str]:
+    """Find stage, renderer, and generator failures in the timetracker database.
 
     Args:
-        context: Context object
+        context: Context object.
 
     Returns:
-        list of stage numbers where weblog rendering failed
+        Failed stage numbers followed by renderer and generator descriptions.
+        Includes failures retained from earlier rendering attempts.
     """
-    failed_stages = []
-
-    # Construct path to timetracker database
     timetracker_db = os.path.join(context.output_dir, f'{context.name}.timetracker')
-
-    # Check if timetracker database exists (shelve backend varies by platform/Python version)
     if not dbm.whichdb(timetracker_db):
         LOG.debug('Timetracker database not found: %s', timetracker_db)
-        return failed_stages
+        return []
 
+    failed_stages: set[int] = set()
+    failed_renderers: set[str] = set()
     try:
         with shelve.open(timetracker_db, 'r') as db:
-            # Check weblog rendering status for each stage
-            if 'weblog' in db:
-                weblog_data = db['weblog']
-                for stage_num, execution_state in weblog_data.items():
-                    # execution_state is an ExecutionState namedtuple with fields:
-                    # (stage, start, end, state)
-                    # state will be 'complete' for successful renders or 'abnormal exit' for failures
+            for category in ('weblog', 'weblog_stage_failures'):
+                for stage, execution_state in db.get(category, {}).items():
                     if execution_state.state == 'abnormal exit':
-                        failed_stages.append(stage_num)
-                        LOG.warning('Weblog rendering failed for stage %s', stage_num)
+                        failed_stages.add(stage)
+            for source, execution_state in db.get('weblog_renderer_failures', {}).items():
+                if execution_state.state == 'abnormal exit':
+                    failed_renderers.add(source)
     except (OSError, KeyError, dbm.error) as e:
         LOG.warning('Failed to read timetracker database: %s', e)
 
-    return sorted(failed_stages)
+    failures = sorted(failed_stages) + sorted(failed_renderers)
+    for failure in failures:
+        LOG.warning('Weblog rendering failed for %s', f'stage {failure}' if isinstance(failure, int) else failure)
+    return failures
 
 
 def get_all_subclasses(cls: RegressionExtractor) -> list[RegressionExtractor]:

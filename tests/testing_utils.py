@@ -501,10 +501,12 @@ class PipelineTester:
                 pytest.fail(msg)
 
         # 4. Check for weblog rendering failures
-        failed_stages = regression.weblog_rendering_failures(context)
-        if failed_stages:
-            stage_list = ', '.join(str(stage) for stage in failed_stages)
-            msg = f"Weblog rendering failed for stage(s): {stage_list}"
+        failures = regression.weblog_rendering_failures(context)
+        if failures:
+            failure_list = ', '.join(
+                f'stage {failure}' if isinstance(failure, int) else failure for failure in failures
+            )
+            msg = f'Weblog rendering failed for: {failure_list}'
             LOG.warning(msg)
             pytest.fail(msg)
 
