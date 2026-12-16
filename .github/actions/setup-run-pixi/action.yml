@@ -156,7 +156,7 @@ runs:
 
         if [ ! -d "pipeline-testdata/.git" ]; then
           echo "No existing cache found. Performing sparse clone..."
-          retry_cmd git clone --filter=blob:none --sparse "$TESTDATA_URL" pipeline-testdata
+          retry_cmd git clone --depth=1 --sparse "$TESTDATA_URL" pipeline-testdata
           cd pipeline-testdata
           git sparse-checkout set --stdin < "$TESTDATA_PATHS_FILE"
         else
@@ -164,7 +164,7 @@ runs:
           cd pipeline-testdata
           git sparse-checkout set --stdin < "$TESTDATA_PATHS_FILE"
           retry_cmd git remote set-url origin "$TESTDATA_URL" || true
-          if ! retry_cmd git fetch origin; then
+          if ! retry_cmd git fetch --depth=1 origin; then
             echo "::warning::Incremental fetch from Hugging Face failed; using restored cache data."
           else
             git checkout -f FETCH_HEAD || git checkout -f main || git checkout -f master || true
