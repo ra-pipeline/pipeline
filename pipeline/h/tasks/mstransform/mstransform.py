@@ -392,17 +392,15 @@ class Mstransform(sessionutils.ParallelTemplate):
                 for field in field_list:
                     fields = ms.get_fields(field)
                     for f in fields:
-                        fields_per_source_name[utils.fieldname_clean(f.source.name)].add(f.id)
+                        fields_per_source_name[f.source.name].add(f.id)
 
                 for spw, (source_name, field_ids) in itertools.product(spw_list, fields_per_source_name.items()):
                     args_field_spw = args.copy()
                     vspw_id = observing_run.real2virtual_spw_id(int(spw), ms)
-                    sorted_field_ids = sorted(field_ids)
-                    source_name = ms.fields[sorted_field_ids[0]].source.name
-                    args_field_spw['field'] = ",".join(map(str, sorted_field_ids))
+                    args_field_spw['field'] = ",".join(map(str, sorted(field_ids)))
                     args_field_spw['spw'] = spw
                     base, ext = os.path.splitext(args_field_spw['outputvis'])
-                    args_field_spw['outputvis'] = f'{base}.{source_name}.spw{spw}{ext}'
+                    args_field_spw['outputvis'] = f'{base}.{utils.fieldname_clean(source_name)}.spw{spw}{ext}'
                     if args.get('outframe') in ['LSRK', 'REST']:
                         freq_config = frequency_config.get((source_name, vspw_id))
                         args_field_spw['mode'] = "frequency"
@@ -444,13 +442,13 @@ class Mstransform(sessionutils.ParallelTemplate):
                 for field in field_list:
                     fields = ms.get_fields(field)
                     for f in fields:
-                        fields_per_source_name[utils.fieldname_clean(f.source.name)].add(f.id)
+                        fields_per_source_name[f.source.name].add(f.id)
 
                 for source_name, field_ids in fields_per_source_name.items():
                     args_field = args.copy()
                     args_field['field'] = ",".join(map(str, sorted(field_ids)))
                     base, ext = os.path.splitext(args_field['outputvis'])
-                    args_field['outputvis'] = f'{base}.{source_name}{ext}'
+                    args_field['outputvis'] = f'{base}.{utils.fieldname_clean(source_name)}{ext}'
                     valid_args_list_per_source.append(args_field)
 
             return valid_args_list_per_source
