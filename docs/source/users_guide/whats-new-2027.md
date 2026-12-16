@@ -47,8 +47,10 @@ to these same tasks)*
 
 ## IF weblog and QA changes
 
-- *No entries yet.*
-
+- {func}`~pipeline.hifa.cli.hifa_importdata` TARGET to PHASE and CHECK to PHASE separation
+  angle weblog table will combine the plots in the last column if each MS in chronological
+  order is identical to the preceding MS.
+  
 ---
 
 (sd-weblog-qa-2027)=
