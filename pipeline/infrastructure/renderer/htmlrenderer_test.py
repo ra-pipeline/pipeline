@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import shelve
 from collections.abc import Iterator
+from contextlib import nullcontext
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -99,7 +101,7 @@ def test_successful_generation_records_no_failures(rendering_context: SimpleName
     assert regression.weblog_rendering_failures(rendering_context) == []
 
 
-def test_stage_failure_is_recorded_before_error_page_failure(
+def test_stage_failure_is_recorded_when_error_page_fails(
     rendering_context: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Retain the stage error even when rendering its diagnostic page also fails."""
@@ -115,6 +117,61 @@ def test_stage_failure_is_recorded_before_error_page_failure(
         details.render_result(renderer, rendering_context, result)
 
     assert regression.weblog_rendering_failures(rendering_context) == [1]
+
+
+def test_stage_diagnostics_precede_failed_notification(
+    rendering_context: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep logs and the diagnostic page when failure notification raises."""
+    details = htmlrenderer.T2_4MDetailsRenderer
+    output = StringIO()
+    log = Mock()
+    monkeypatch.setattr(htmlrenderer, 'LOG', log)
+    monkeypatch.setattr(details, 'get_path', Mock(return_value=str(tmp_path / 'stage1.html')))
+    monkeypatch.setattr(details, 'get_file', Mock(return_value=nullcontext(output)))
+    monkeypatch.setattr(
+        htmlrenderer.mako.exceptions,
+        'text_error_template',
+        Mock(return_value=SimpleNamespace(render=lambda: 'traceback')),
+    )
+    monkeypatch.setattr(
+        htmlrenderer.mako.exceptions,
+        'html_error_template',
+        Mock(return_value=SimpleNamespace(render=lambda: b'<html>stage failure</html>')),
+    )
+
+    def send_message(event: eventbus.WebLogStageLifecycleEvent) -> None:
+        if isinstance(event, eventbus.WebLogStageRenderingAbnormalExitEvent):
+            log.warning.assert_called_once_with('Template generation failed for %s', details.__name__)
+            log.debug.assert_called_once_with('traceback')
+            assert output.getvalue() == '<html>stage failure</html>'
+            raise RuntimeError('notification failure')
+
+    monkeypatch.setattr(eventbus, 'send_message', send_message)
+    renderer = SimpleNamespace(render=Mock(side_effect=ValueError('stage failure')))
+    with pytest.raises(RuntimeError, match='notification failure'):
+        details.render_result(renderer, rendering_context, SimpleNamespace(stage_number=1))
+
+
+def test_renderer_logs_before_failed_notification(
+    rendering_context: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Log the original rendering error before a notification can raise."""
+    error = ValueError('renderer failure')
+    renderer = SimpleNamespace(__name__='FailedRenderer', render=Mock(side_effect=error))
+    log = Mock()
+    monkeypatch.setattr(htmlrenderer, 'LOG', log)
+    monkeypatch.setattr(htmlrenderer.WebLogGenerator, 'renderers', [renderer])
+
+    def send_message(event: eventbus.WebLogRenderingAbnormalExitEvent) -> None:
+        log.exception.assert_called_once_with('Error generating weblog (%s): %s', 'renderer: FailedRenderer', error)
+        raise RuntimeError('notification failure')
+
+    monkeypatch.setattr(eventbus, 'send_message', send_message)
+    proxies = rendering_context.results
+    with pytest.raises(RuntimeError, match='notification failure'):
+        htmlrenderer.WebLogGenerator.render(rendering_context)
+    assert rendering_context.results is proxies
 
 
 def test_failure_records_support_task_summary(rendering_context: SimpleNamespace, tmp_path: Path) -> None:

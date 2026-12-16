@@ -7,6 +7,7 @@ import shelve
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -69,3 +70,28 @@ def test_failure_records_export_as_execution_states(tracker: timetracker.TaskTim
     assert exported['weblog_stage_failures']['2']['seconds'] == 0
     assert exported['weblog_renderer_failures']['renderer: test']['seconds'] == 0
     assert exported['weblog_renderer_failures']['generator: resource copying']['seconds'] == 0
+
+
+@pytest.mark.parametrize('error_type', [OSError, ValueError, RuntimeError])
+@pytest.mark.parametrize('phase', ['open', 'close'])
+def test_failure_record_database_errors_are_logged(
+    tracker: timetracker.TaskTimeTracker,
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[Exception],
+    phase: str,
+) -> None:
+    """Keep persistence errors from escaping failure-event subscribers."""
+    error = error_type('database failure')
+    if phase == 'open':
+        monkeypatch.setattr(timetracker.shelve, 'open', Mock(side_effect=error))
+    else:
+        shelf = MagicMock()
+        shelf.__enter__.return_value = {}
+        shelf.__exit__.side_effect = error
+        monkeypatch.setattr(timetracker.shelve, 'open', Mock(return_value=shelf))
+    log = Mock()
+    monkeypatch.setattr(timetracker, 'LOG', log)
+
+    eventbus.send_message(eventbus.WebLogRenderingAbnormalExitEvent('test_context', 'renderer: test'))
+
+    log.exception.assert_called_once_with('Unable to record weblog rendering failure for %s', 'renderer: test')

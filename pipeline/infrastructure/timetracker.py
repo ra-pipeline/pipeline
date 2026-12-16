@@ -119,7 +119,7 @@ class TaskTimeTracker:
                 if db_key not in db:
                     db[db_key] = {}
                 db[db_key][source] = ExecutionState(source, now, now, 'abnormal exit')
-        except OSError:
+        except Exception:
             LOG.exception('Unable to record weblog rendering failure for %s', source)
 
     def on_weblog_failure(self, event: eventbus.WebLogRenderingAbnormalExitEvent) -> None:

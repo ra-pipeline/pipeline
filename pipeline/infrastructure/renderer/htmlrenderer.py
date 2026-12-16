@@ -1792,13 +1792,15 @@ class T2_4MDetailsRenderer:
                 )
                 eventbus.send_message(event)
             except:
-                event = eventbus.WebLogStageRenderingAbnormalExitEvent(
-                    context_name=context.name, stage_number=result.stage_number
-                )
-                eventbus.send_message(event)
-                LOG.warning('Template generation failed for %s', cls.__name__)
-                LOG.debug(mako.exceptions.text_error_template().render())
-                fileobj.write(mako.exceptions.html_error_template().render().decode(sys.stdout.encoding))
+                try:
+                    LOG.warning('Template generation failed for %s', cls.__name__)
+                    LOG.debug(mako.exceptions.text_error_template().render())
+                    fileobj.write(mako.exceptions.html_error_template().render().decode(sys.stdout.encoding))
+                finally:
+                    event = eventbus.WebLogStageRenderingAbnormalExitEvent(
+                        context_name=context.name, stage_number=result.stage_number
+                    )
+                    eventbus.send_message(event)
 
 
 def wrap_in_resultslist(task_result):
@@ -1972,8 +1974,8 @@ class WebLogGenerator:
                     LOG.trace('%s rendering...', renderer.__name__)
                     renderer.render(context)
                 except Exception as e:
-                    eventbus.send_message(eventbus.WebLogRenderingAbnormalExitEvent(context.name, source))
                     LOG.exception('Error generating weblog (%s): %s', source, e)
+                    eventbus.send_message(eventbus.WebLogRenderingAbnormalExitEvent(context.name, source))
 
             source = 'generator: index creation'
             link_relsrc = T1_1Renderer.output_file
