@@ -408,7 +408,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
             except Exception as e:
                 LOG.warning('Failed to calculate the aggBW sensitivity for Field %s SPW %s robust %.1f.\n%s',
                             repr_field, cont_spw, robust, e)
-                for _ in cont_sens_bw_modes:
+                for cont_sens_bw_mode in cont_sens_bw_modes:
                     sensitivities.append(Sensitivity(
                         array=array,
                         intent='TARGET',
@@ -416,7 +416,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                         spw=cont_spw,
                         is_representative=True,
                         bandwidth=cqa.quantity(0.0, 'Hz'),
-                        bwmode='aggBW',
+                        bwmode=cont_sens_bw_mode,
                         beam=beams[(robust, str(default_uvtaper), 'aggBW')],
                         cell=['0.0 arcsec', '0.0 arcsec'],
                         robust=robust,
@@ -594,7 +594,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                     except Exception as e:
                         LOG.warning('Failed to calculate the tapered aggBW sensitivity for Field %s SPW %s '
                                     'robust %.1f.\n%s', repr_field, cont_spw, hm_robust, e)
-                        for _ in cont_sens_bw_modes:
+                        for cont_sens_bw_mode in cont_sens_bw_modes:
                             sensitivities.append(Sensitivity(
                                 array=array,
                                 intent='TARGET',
@@ -602,7 +602,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
                                 spw=str(repr_spw),
                                 is_representative=True,
                                 bandwidth=cqa.quantity(0.0, 'Hz'),
-                                bwmode='repBW',
+                                bwmode=cont_sens_bw_mode,
                                 beam=beams[(hm_robust, str(hm_uvtaper), 'aggBW')],
                                 cell=['0.0 arcsec', '0.0 arcsec'],
                                 robust=hm_robust,
