@@ -127,9 +127,9 @@ runs:
       shell: bash
       run: |
         source .github/scripts/git-resilient.sh
-        SHA=$(retry_cmd git ls-remote https://open-bitbucket.nrao.edu/scm/pipe/pipeline-testdata.git HEAD 2>/dev/null | awk '{ print $1 }' || true)
+        SHA=$(retry_cmd git ls-remote https://huggingface.co/datasets/ra-pipeline/pipeline-testdata.git HEAD 2>/dev/null | awk '{ print $1 }' || true)
         if [ -z "$SHA" ]; then
-          echo "::warning::Could not resolve testdata commit hash from Bitbucket. Using fallback cache key."
+          echo "::warning::Could not resolve testdata commit hash from Hugging Face. Using fallback cache key."
           SHA="fallback"
         fi
         echo "sha=$SHA" >> "$GITHUB_OUTPUT"
@@ -152,7 +152,7 @@ runs:
       run: |
         source .github/scripts/git-resilient.sh
 
-        TESTDATA_URL="https://open-bitbucket.nrao.edu/scm/pipe/pipeline-testdata.git"
+        TESTDATA_URL="https://huggingface.co/datasets/ra-pipeline/pipeline-testdata.git"
 
         if [ ! -d "pipeline-testdata/.git" ]; then
           echo "No existing cache found. Performing sparse clone..."
@@ -165,9 +165,9 @@ runs:
           git sparse-checkout set --stdin < "$TESTDATA_PATHS_FILE"
           retry_cmd git remote set-url origin "$TESTDATA_URL" || true
           if ! retry_cmd git fetch origin; then
-            echo "::warning::Incremental fetch from Bitbucket failed; using restored cache data."
+            echo "::warning::Incremental fetch from Hugging Face failed; using restored cache data."
           else
-            git checkout -f FETCH_HEAD || git checkout -f master || true
+            git checkout -f FETCH_HEAD || git checkout -f main || git checkout -f master || true
           fi
         fi
 
