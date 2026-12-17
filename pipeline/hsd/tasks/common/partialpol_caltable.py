@@ -7,6 +7,10 @@ import numpy as np
 import pipeline.infrastructure.casa_tools as casa_tools
 import pipeline.infrastructure.logging as logging
 
+__all__ = [
+    "get_partialpol_commands_caltable",
+]
+
 LOG = logging.get_logger(__name__)
 
 
@@ -42,20 +46,24 @@ def get_partialpol_commands_caltable(caltable: str) -> list[str]:
                 flag = selected.getcol("FLAG")
 
                 # check if partially flagged data exists
-                partialpol_rows = _get_partialpol_rows(flag)
-                if len(partialpol_rows) == 0:
+                partialpol_channels = _get_partialpol_channels(flag)
+                if len(partialpol_channels) == 0:
                     # no partially flagged data, skip
                     continue
 
                 # generate the flagging commands for this combination
-                time = selected.getcol("TIME")[partialpol_rows]
-                interval = selected.getcol("INTERVAL")[partialpol_rows]
-                timerange = _generate_timerange(
-                    time, interval, time_unit, interval_unit
-                )
-
-                cmd = f"field={f} spw={s} antenna={a} timerange='{timerange}' reason='partialpol_caltable'"
-                cmds.append(cmd)
+                time = selected.getcol("TIME")
+                interval = selected.getcol("INTERVAL")
+                cmds = []
+                qa = casa_tools.quanta
+                for row, chans in partialpol_channels.items():
+                    time_quantity = qa.quantity(time[row], time_unit)
+                    interval_quantity = qa.quantity(interval[row], interval_unit)
+                    timerange = _generate_timerange(time_quantity, interval_quantity)
+                    chanrange = _generate_channelrange(chans)
+                    if len(chanrange) > 0:
+                        cmd = f"field='{f}' spw='{s}:{chanrange}' antenna='{a}' timerange='{timerange}' reason='partialpol_caltable'"
+                        cmds.append(cmd)
             finally:
                 selected.close()
 
@@ -78,65 +86,77 @@ def _get_metadata_from_caltable(caltable: str) -> tuple[list[int], list[int], li
     return antennas, spws, fields
 
 
-def _get_partialpol_rows(flag: np.ndarray) -> np.ndarray:
+def _get_partialpol_channels(flag: np.ndarray) -> dict[int, np.ndarray]:
     """Get the rows that have partially flagged data.
 
     Args:
         flag: The flag array from the caltable.
     Returns:
-        An array of row indices that have partially flagged data.
+        A dictionary of partially flagged channels (value) for each row (key).
     """
     pol_axis = 0
-    chan_axis = 1
     num_pol = flag.shape[pol_axis]
     if num_pol == 1:
         # this flagging doesn't apply single polarization data
-        return []
+        return {}
 
     # count number of flagged polarizations
     num_flagged = np.count_nonzero(flag, axis=pol_axis)
 
-    # find rows containing partialpol data
-    # NB: pol axis is collapsed so target axis is chan_axis - 1
-    partialpol_rows = np.where(
-        np.logical_and(
-            # row is not fully flagged
-            np.any(num_flagged < 2, axis=chan_axis - 1),
-            # all channels meet partialpol condition
-            np.all(0 < num_flagged, axis=chan_axis - 1)
-        )
-    )[0].tolist()
-    LOG.info("Found %d rows with partially flagged data", len(partialpol_rows))
-    LOG.info(partialpol_rows)
+    # find rows/channels containing partialpol data
+    pp_chans, pp_rows = np.where(np.logical_and(
+        0 < num_flagged,
+        num_flagged < num_pol
+    ))
+    partialpol_channels = {
+        row: pp_chans[pp_rows == row]
+        for row in np.unique(pp_rows).tolist()
+    }
+    LOG.info(
+        "Found %d rows with partially flagged data",
+        len(partialpol_channels)
+    )
+    LOG.trace("%s", partialpol_channels)
 
-    return partialpol_rows
+    return partialpol_channels
 
 
-def _generate_timerange(time: np.ndarray, interval: np.ndarray, time_unit: str, interval_unit: str) -> str:
+def _generate_timerange(time: dict, interval: dict) -> str:
     """Generate a timerange string for the CASA flagging command.
 
     Args:
-        time: The time values.
-        interval: The interval values.
-        time_unit: The unit of the time values.
-        interval_unit: The unit of the interval values.
+        time: The time quantity.
+        interval: The interval quantity.
     Returns:
         A string representing the timerange for the CASA flagging command.
     """
     qa = casa_tools.quanta
-    if time_unit != interval_unit:
-        interval = np.fromiter(
-            map(
-                lambda x: qa.convert(
-                    qa.quantity(x, interval_unit), time_unit
-                )["value"],
-                interval
-            ),
-            dtype=float
-        )
-    time_min = np.min(time - interval / 2)
-    time_max = np.max(time + interval / 2)
-    start_time = qa.time(qa.quantity(time_min, time_unit), prec=9, form="ymd")[0]
-    end_time = qa.time(qa.quantity(time_max, time_unit), prec=9, form="ymd")[0]
+    time_min = qa.sub(time, qa.div(interval, 2))
+    time_max = qa.add(time, qa.div(interval, 2))
+    start_time = qa.time(time_min, prec=9, form="ymd")[0]
+    end_time = qa.time(time_max, prec=9, form="ymd")[0]
 
     return f"{start_time}~{end_time}"
+
+
+def _generate_channelrange(chans: np.ndarray) -> str:
+    if len(chans) == 0:
+        return ""
+
+    sorted_chans = sorted(chans)
+    gaps = np.where(np.diff(sorted_chans) > 1)[0]
+    if len(gaps) == 0:
+        # all continuous
+        return f"{sorted_chans[0]}~{sorted_chans[-1]}"
+    else:
+        chan_str = []
+        gap_list = [-1] + gaps.tolist() + [len(sorted_chans) - 1]
+        for i, j in zip(gap_list[:-1], gap_list[1:]):
+            start_chan = sorted_chans[i + 1]
+            end_chan = sorted_chans[j]
+            if start_chan == end_chan:
+                chan_str.append(f"{start_chan}")
+            else:
+                chan_str.append(f"{start_chan}~{end_chan}")
+
+        return ";".join(chan_str)

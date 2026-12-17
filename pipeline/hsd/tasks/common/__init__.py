@@ -1,5 +1,7 @@
 from .common import SingleDishResults
 
+from .partialpol_caltable import get_partialpol_commands_caltable
+
 # utilities
 from .utils import ProgressTimer
 from .utils import parseEdge
@@ -12,7 +14,7 @@ from .utils import get_ms_idx
 from .utils import get_valid_ms_members
 from .utils import TableSelector
 
-# constants 
+# constants
 NoData = -32767.0
 
 from . import inspection_util
