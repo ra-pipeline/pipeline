@@ -389,8 +389,9 @@ class QAScoreAggregator:
         """
         # round score values
         qascores = copy.deepcopy(orig_qascores)
+        prec10 = 10 ** self.precision
         for qascore in qascores:
-            qascore.score = round(qascore.score, self.precision)
+            qascore.score = math.ceil(qascore.score * prec10) / prec10
 
         # collect metric_names
         metric_names = []
