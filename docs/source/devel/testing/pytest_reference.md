@@ -30,7 +30,8 @@ Here `casa_python` is an alias for `PYTHONNOUSERSITE=1 ${casa_dir}/bin/python3` 
 * - ``--remove-workdir``
   - Remove individual working directories after regression tests complete
 * - ``--data-directory``
-  - Path to large input data files; defaults to ``/lustre/cv/projects/pipeline-test-data/regression-test-data/``
+  - Path to large slow-regression input data files (overrides ``PIPELINE_TESTDATA_LARGE`` and
+    CASA ``datapath``); defaults to ``None``
 ```
 
 ### Examples
@@ -60,7 +61,7 @@ Specify a custom data directory for large datasets:
 ```console
 xvfb-run casa --nogui --nologger --log2term --agg -c \
     "import pytest; pytest.main(['-vv', '-m alma and slow', \
-     '--data-directory=/users/kberry/big_data_directory/', '<pipeline_dir>'])"
+     '--data-directory=/path/to/pipeline-testdata-large', '<pipeline_dir>'])"
 ```
 
 ## Custom markers
@@ -152,4 +153,5 @@ PYTHONNOUSERSITE=1 ${casa_dir}/bin/python3 -m pytest -m "component and selfcal" 
 
 ## `casa-data` and `pipeline-testdata`
 
-See {doc}`test_environment` for configuring `casa-data` and `pipeline-testdata` paths.
+See {doc}`test_environment` for configuring `casa-data`, `pipeline-testdata`, and
+`pipeline-testdata-large` (Hugging Face) paths.
