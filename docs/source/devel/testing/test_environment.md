@@ -89,4 +89,41 @@ manages directories it initialized itself.
 For testing cases that require a specific `casa-data` version: since `casaconfig` does not
 support rollback, use the Git repo approach. Note that versions of certain data (e.g. geodetic
 measures) in a Git checkout may occasionally lag behind those fetched by `casaconfig`'s
-auto-update mechanism from external providers (e.g. the ASTRO FTP server).
+auto-update mechanism from external providers (e.g. the ASTRO or NRAO server). To verify whether
+upstream Measures tables (e.g., IERS EOP prediction and actual tables from ASTRON or NRAO) are
+current and properly synchronized, consult the [casaconfig monitor](https://www.aoc.nrao.edu/~jmarvil/casaconfig-monitor.html).
+
+### Fetching test datasets from Hugging Face
+
+Test datasets are split into two Hugging Face repositories (mirrored alongside Open-Bitbucket for
+`pipeline-testdata`):
+
+- **`ra-pipeline/pipeline-testdata`**: unit tests, fast regression inputs, and `.results.txt`
+  reference files used by `datapath` in `~/.casa/config.py`.
+
+  ```console
+  # Full pipeline-testdata (unit + fast regression + references)
+  git clone --depth=1 https://huggingface.co/datasets/ra-pipeline/pipeline-testdata.git /path/to/pipeline-testdata
+
+  # Minimal sparse checkout for unit tests only
+  GIT_LFS_SKIP_SMUDGE=1 git clone --depth=1 --sparse \
+    https://huggingface.co/datasets/ra-pipeline/pipeline-testdata.git /path/to/pipeline-testdata
+  cd /path/to/pipeline-testdata
+  GIT_LFS_SKIP_SMUDGE=1 git sparse-checkout set --stdin < /path/to/pipeline/.github/testdata-paths.txt
+  git lfs pull --include="$(sed '/^[[:space:]]*$/d; s|$|/**|' /path/to/pipeline/.github/testdata-paths.txt | paste -sd, -)" --exclude=""
+  ```
+
+- **`ra-pipeline/pipeline-testdata-large`**: raw ASDMs and Measurement Sets (~201 GB) for
+  `tests/regression/slow/`, fetched on demand via the `hf` CLI (`huggingface_hub`). Add
+  `/path/to/pipeline-testdata-large` to `datapath` in `~/.casa/config.py` so slow tests find it
+  automatically, or override with `PIPELINE_TESTDATA_LARGE` or `--data-directory`.
+
+  ```console
+  # Single project (e.g. VLA 15B-342)
+  hf download ra-pipeline/pipeline-testdata-large --type dataset \
+    --include "vla/15B-342/**" --local-dir /path/to/pipeline-testdata-large
+
+  # Full slow regression dataset (~201 GB)
+  hf download ra-pipeline/pipeline-testdata-large --type dataset \
+    --local-dir /path/to/pipeline-testdata-large
+  ```

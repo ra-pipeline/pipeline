@@ -1,4 +1,4 @@
-from tests.testing_utils import PipelineTester
+from tests.testing_utils import PipelineTester, require_dataset_dir
 
 
 def test_13A_537__procedure_hifv_calimage_cont_cube_selfcal__regression():
@@ -25,7 +25,7 @@ def test_15B_342__procedure_hifv_calimage_cont_selfcal__regression(data_director
     Recipe name:                procedure_hifv_calimage_cont_selfcal
     Dataset:                    15B-342.sb31041443.eb31041910.57246.076202627315
     """
-    test_directory = f'{data_directory}/vla/15B-342/'
+    test_directory = require_dataset_dir(data_directory, 'vla/15B-342')
     ref_directory = 'pl-regressiontest/15B-342/'
 
     pt = PipelineTester(
@@ -44,7 +44,7 @@ def test_17B_188__procedure_hifv_calimage_cont_selfcal__regression(data_director
     Recipe name:                procedure_hifv_calimage_cont_selfcal
     Dataset:                    17B-188.sb35564398.eb35590549.58363.10481791667
     """
-    test_directory = f'{data_directory}/vla/17B-188/'
+    test_directory = require_dataset_dir(data_directory, 'vla/17B-188')
     ref_directory = 'pl-regressiontest/17B-188/'
 
     pt = PipelineTester(
@@ -63,7 +63,7 @@ def test_18A_228__procedure_hifv_calimage_cont_selfcal__regression(data_director
     Recipe name:                procedure_hifv_calimage_cont_selfcal
     Dataset:                    18A-228.sb35538192.eb35676319.58412.135923414358
     """
-    test_directory = f'{data_directory}/vla/18A-228/'
+    test_directory = require_dataset_dir(data_directory, 'vla/18A-228')
     ref_directory = 'pl-regressiontest/18A-228/'
 
     pt = PipelineTester(
@@ -82,7 +82,7 @@ def test_18A_426__procedure_hifv_calimage_cont_selfcal__regression(data_director
     Recipe name:                procedure_hifv_calimage_cont_selfcal
     Dataset:                    18A-426.sb35644955.eb35676220.58411.96917952546
     """
-    test_directory = f'{data_directory}/vla/18A-426/'
+    test_directory = require_dataset_dir(data_directory, 'vla/18A-426')
     ref_directory = 'pl-regressiontest/18A-426/'
 
     pt = PipelineTester(
@@ -101,7 +101,7 @@ def test_21A_423__procedure_hifv_calimage_cont_selfcal__regression(data_director
     Recipe name:                procedure_hifv_calimage_cont_selfcal
     Dataset:                    21A-423.sb39709588.eb40006153.59420.64362002315
     """
-    test_directory = f'{data_directory}/vla/21A-423/'
+    test_directory = require_dataset_dir(data_directory, 'vla/21A-423')
     ref_directory = 'pl-regressiontest/21A-423/'
 
     pt = PipelineTester(

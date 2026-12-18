@@ -16,7 +16,7 @@ BUILDDIR      = _build
 help:
 	@$(SPHINXBUILD) -M help "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
 
-.PHONY: help Makefile
+.PHONY: help Makefile git_timeline html_docs html_fast latexpdf pdf_taskdocs
 
 # Catch-all target: route all unknown targets to Sphinx using the new
 # "make mode" option.  $(O) is meant as a shortcut for $(SPHINXOPTS).
@@ -41,7 +41,10 @@ taskapidoc:
 	@sphinx-apidoc -o ./source/_apidoc/ ../pipeline ../pipeline/recipes/*.py ../pipeline/run*pipeline.py ../pipeline/domain/*.py ../pipeline/extern/*.py ../pipeline/infrastructure/*.py ../pipeline/qa/*.py ../pipeline/h*/heuristics/*.py ../pipeline/h*/tasks/*.py ../pipeline/h*/templates/*.py ../pipeline/h*/environment/*.py
 
 
-html_docs:
+git_timeline:
+	@$(PYTHON) ../scripts/generate_git_timeline.py
+
+html_docs: git_timeline
 	@rm -rf ${SOURCEDIR}/_apidoc
 	# @make apidoc
 	@rm -rf ${BUILDDIR}/html ${BUILDDIR}/doctrees
@@ -52,11 +55,14 @@ html_docs:
 
 # Incremental build: keeps doctrees and autosummary stubs — much faster for iterative dev.
 # Run html_docs at least once first to generate stubs.
-html_fast:
+html_fast: git_timeline
 	@make html
 	@rm -rf casa-*.log ${SOURCEDIR}/casa-*log
 
-pdf_taskdocs:
+latexpdf: git_timeline
+	@$(SPHINXBUILD) -M latexpdf "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
+
+pdf_taskdocs: git_timeline
 	@rm -rf ${BUILDDIR}/latex ${BUILDDIR}/doctrees
 	@rm -rf ${SOURCEDIR}/_autosummary*
 	@make latexpdf
