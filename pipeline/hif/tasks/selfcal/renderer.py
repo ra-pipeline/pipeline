@@ -76,7 +76,7 @@ class SelfCalQARenderer(basetemplates.CommonRenderer):
         rows = []
         row_names = ['Data Type', 'Image', 'SNR', 'RMS', 'Beam']
         vislist = slib['vislist']
-        slib_solint = slib[vislist[0]][solint]
+        slib_solint = next((slib[v][solint] for v in vislist if v in slib and solint in slib[v]), {})
         for row_name in row_names:
             if row_name == 'Data Type':
                 row_values = ['Prior', 'Post']
@@ -176,8 +176,9 @@ class SelfCalQARenderer(basetemplates.CommonRenderer):
                         row_values += ['-']
                 if row_name == 'Fallback Mode':
                     row_value = '-'
-                    if solint == 'inf_EB' and 'fallback' in slib[vis][solint]:
-                        fallback_mode = slib[vis][solint]['fallback']
+                    solint_entry = slib.get(vis, {}).get(solint, {})
+                    if solint == 'inf_EB' and 'fallback' in solint_entry:
+                        fallback_mode = solint_entry['fallback']
                         if fallback_mode == '':
                             row_value = 'None'
                         if fallback_mode == 'combinespw':
@@ -191,10 +192,11 @@ class SelfCalQARenderer(basetemplates.CommonRenderer):
                     else:
                         row_values = [row_value]
                 if row_name == 'Spwmap':
+                    spwmap_val = slib.get(vis, {}).get(solint, {}).get('spwmap', '-')
                     if slib['obstype'] == 'mosaic':
-                        row_values = [slib[vis][solint]['spwmap']] * 2
+                        row_values = [spwmap_val] * 2
                     else:
-                        row_values = [slib[vis][solint]['spwmap']]
+                        row_values = [spwmap_val]
                 if row_name == 'Frac. Flagged <br> (per Ant)':
                     if slib['obstype'] == 'mosaic':
                         row_values = [' '.join(antpos_predrop_html), ' '.join(antpos_html)]

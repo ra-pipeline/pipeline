@@ -1074,6 +1074,8 @@ class Selfcal(basetask.StandardTaskTemplate):
                         # we use virtualspw here for the naming convention (similar to the imaging naming convention).
                         real_spwsel = self.inputs.context.observing_run.get_real_spwsel([target['spw']], [vis])[0]
                         spw_real[vis] = real_spwsel
+                        if not real_spwsel or real_spwsel == 'NONE':
+                            continue
                         outputvis = os.path.join(sc_workdir, os.path.basename(vis))
                         self._remove_ms(outputvis)
 
@@ -1111,11 +1113,26 @@ class Selfcal(basetask.StandardTaskTemplate):
     def _get_band_name(self, target):
         """Get the band name for the target."""
         spw_virtual = target['spw'].split(',')[0]
-        ms = self.inputs.context.observing_run.get_ms(target['vis'][0])
-        spw_real = self.inputs.context.observing_run.virtual2real_spw_id(spw_virtual, ms)
+        obs_run = self.inputs.context.observing_run
+        ms = None
+        spw_real = None
+        for visname in target['vis']:
+            candidate_ms = obs_run.get_ms(visname)
+            real_ids = obs_run.virtual2real_spw_ids(spw_virtual, candidate_ms)
+            if not isinstance(real_ids, list):
+                single_id = obs_run.virtual2real_spw_id(spw_virtual, candidate_ms)
+                real_ids = [single_id] if single_id is not None else []
+            if real_ids:
+                ms = candidate_ms
+                spw_real = real_ids[0]
+                break
+
+        if ms is None or spw_real is None:
+            raise ValueError(f"None of {target['vis']} contain data for spw {spw_virtual}")
+
         if self.inputs.context.project_summary.telescope in ('VLA', 'JVLA', 'EVLA'):
             spw2band = ms.get_vla_spw2band()
-            band_name = spw2band[ms.get_spectral_windows(spw_real)[0].id]+' band'
+            band_name = f'{spw2band[ms.get_spectral_windows(spw_real)[0].id]} band'
         else:
             band_name = ms.get_spectral_windows(spw_real)[0].band
         return band_name

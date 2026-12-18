@@ -579,7 +579,7 @@ class ObservingRun(object):
 
             for raw_item in spwsel_item.split(','):
                 spw_item = raw_item.strip()
-                if not spw_item:
+                if not spw_item or spw_item == 'NONE':
                     continue
                 if ':' not in spw_item:
                     for real_spw_id in self.virtual2real_spw_ids(int(spw_item), ms):

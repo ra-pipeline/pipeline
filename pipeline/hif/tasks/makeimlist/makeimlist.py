@@ -814,9 +814,7 @@ class MakeImList(basetask.StandardTaskTemplate):
 
                 # The PI cube shall only be created if the PI bandwidth is greater
                 # than 4 times the nbin averaged bandwidth used in the default cube
-                ref_ms = inputs.context.observing_run.get_ms(inputs.vis[0])
-                real_repr_spw = inputs.context.observing_run.virtual2real_spw_id(repr_spw, ref_ms)
-                physicalBW_of_1chan_Hz = float(ref_ms.get_spectral_window(real_repr_spw).channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)
+                physicalBW_of_1chan_Hz = self._get_repr_spw_chan_width_hz(inputs, repr_spw)
                 repr_spw_nbin_bw_Hz = repr_spw_nbin * physicalBW_of_1chan_Hz
                 reprBW_Hz = qaTool.getvalue(qaTool.convert(repr_target[2], 'Hz'))
 
@@ -876,26 +874,7 @@ class MakeImList(basetask.StandardTaskTemplate):
             vislists = [inputs.vis]
 
         if 'VLA' in imaging_mode or 'ALMA' in imaging_mode:
-            # The determination of spws per band needs to loop over all vislists since
-            # one can now have sparse setups where not all MSes have all spws.
-            band_spws = {}
-            for vislist in vislists:
-                for vis_name in vislist:
-                    ref_ms = inputs.context.observing_run.get_ms(vis_name)
-                    if 'VLA' in imaging_mode:
-                        vla_band = ref_ms.get_vla_spw2band()
-                        for k, v in vla_band.items():
-                            virtual_spwid = inputs.context.observing_run.real2virtual_spw_id(k, ref_ms)
-                            if virtual_spwid is not None and str(virtual_spwid) in spwlist:
-                                band_spws.setdefault(v, []).append(str(virtual_spwid))
-                    elif 'ALMA' in imaging_mode:
-                        for spwid in spwlist:
-                            real_spw_id = inputs.context.observing_run.virtual2real_spw_id(int(spwid), ref_ms)
-                            real_spw_id_obj = ref_ms.get_spectral_window(real_spw_id)
-                            if real_spw_id_obj:
-                                band_name = real_spw_id_obj.band
-                                band_spws.setdefault(band_name, []).append(spwid)
-            band_spws = {band: sorted(set(spws), key=int) for band, spws in band_spws.items()}
+            band_spws = self._collect_band_spws(inputs, imaging_mode, vislists, spwlist)
         else:
             band_spws = {None: 0}
 
@@ -1112,18 +1091,9 @@ class MakeImList(basetask.StandardTaskTemplate):
                     # Select only the lowest / highest frequency spw to get the smallest (for cell size)
                     # and largest beam (for imsize)
 
-                    filtered_spwlist_center_freq = []
-                    for spwid in filtered_spwlist:
-                        try:
-                            ref_msname = self.heuristics.get_ref_msname(spwid)
-                            ref_ms = inputs.context.observing_run.get_ms(ref_msname)
-                            real_spwid = inputs.context.observing_run.virtual2real_spw_id(spwid, ref_ms)
-                            spwid_centre_freq = float(ref_ms.get_spectral_window(
-                                real_spwid).centre_frequency.to_units(measures.FrequencyUnits.HERTZ))
-                            filtered_spwlist_center_freq.append(spwid_centre_freq)
-                        except Exception as e:
-                            LOG.warning(f'Could not determine center frequency for spw {spwid}. Exception: {str(e)}')
-                            filtered_spwlist_center_freq.append(np.nan)
+                    filtered_spwlist_center_freq = [
+                        self._get_spw_center_frequency_hz(spwid) for spwid in filtered_spwlist
+                    ]
 
                     if np.nan in filtered_spwlist_center_freq:
                         LOG.error('Could not determine min/max frequency spw IDs for %s.' %
@@ -2011,6 +1981,56 @@ class MakeImList(basetask.StandardTaskTemplate):
 
         rounded_cell = ['%.2g%s' % (np.asarray(cqa.getvalue(min_cell[0])).item(), cqa.getunit(min_cell[0]))]
         return rounded_cell, best_spwspec, known_beams
+
+    def _get_repr_spw_chan_width_hz(self, inputs, repr_spw) -> float:
+        """Return the coarsest native channel width in Hz for ``repr_spw`` across ``inputs.vis``."""
+        contributor = self.heuristics._get_coarsest_spw_contributor(repr_spw, vislist=inputs.vis)
+        if contributor is not None:
+            _, real_repr_spw_obj = contributor
+        else:
+            ref_ms = inputs.context.observing_run.get_ms(inputs.vis[0])
+            real_repr_spw = inputs.context.observing_run.virtual2real_spw_id(repr_spw, ref_ms)
+            real_repr_spw_obj = ref_ms.get_spectral_window(real_repr_spw)
+        return float(real_repr_spw_obj.channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)
+
+    @staticmethod
+    def _collect_band_spws(inputs, imaging_mode: str, vislists: list[list[str]], spwlist: list[str]) -> dict[str, list[str]]:
+        """Group virtual SPW IDs by receiver band across all MSes in ``vislists``."""
+        obs_run = inputs.context.observing_run
+        band_spws: dict[str, list[str]] = {}
+        for vislist in vislists:
+            for vis_name in vislist:
+                ref_ms = obs_run.get_ms(vis_name)
+                if 'VLA' in imaging_mode:
+                    for k, v in ref_ms.get_vla_spw2band().items():
+                        virtual_spwid = obs_run.real2virtual_spw_id(k, ref_ms)
+                        if virtual_spwid is not None and str(virtual_spwid) in spwlist:
+                            band_spws.setdefault(v, []).append(str(virtual_spwid))
+                elif 'ALMA' in imaging_mode:
+                    for spwid in spwlist:
+                        real_spw_ids = obs_run.virtual2real_spw_ids(int(spwid), ref_ms)
+                        if not isinstance(real_spw_ids, list):
+                            single_id = obs_run.virtual2real_spw_id(int(spwid), ref_ms)
+                            real_spw_ids = [single_id] if single_id is not None else []
+                        for real_spw_id in real_spw_ids:
+                            real_spw_obj = ref_ms.get_spectral_window(real_spw_id)
+                            if real_spw_obj:
+                                band_spws.setdefault(real_spw_obj.band, []).append(spwid)
+        return {band: sorted(set(spws), key=int) for band, spws in band_spws.items()}
+
+    def _get_spw_center_frequency_hz(self, spwid: str) -> float:
+        """Return the minimum center frequency in Hz across contributing SPWs, or NaN on failure."""
+        try:
+            contributors = self.heuristics._get_spw_contributors(spwid)
+            if not contributors:
+                raise ValueError(f'Vis list {self.heuristics.vislist} does not contain any MS with data for spw {spwid}')
+            return min(
+                float(spw_obj.centre_frequency.to_units(measures.FrequencyUnits.HERTZ))
+                for _, spw_obj in contributors
+            )
+        except Exception as e:
+            LOG.warning('Could not determine center frequency for spw %s. Exception: %s', spwid, e)
+            return np.nan
 
 
 # maps intent, specmode and stokes inputs parameters to textual description of execution context.

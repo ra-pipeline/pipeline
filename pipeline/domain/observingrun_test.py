@@ -393,5 +393,7 @@ def test_observing_run_n_to_1_lookup_and_real_spwsel_clipping(mock_env):
         '16:230.1~230.4GHz;230.8000000000~231.0000000000GHz,17:231.0000000000~231.3000000000GHz'
     ]
 
-    # Non-overlapping frequency range returns None.
+    # Non-overlapping frequency range returns None; 'NONE' sentinels are skipped cleanly.
     assert run.get_real_spwsel(['0:240.0~241.0GHz'], [ms_split.name]) == [None]
+    assert run.get_real_spwsel(['NONE'], [ms_split.name]) == [None]
+    assert run.get_real_spwsel(['NONE,0'], [ms_split.name]) == ['16,17']

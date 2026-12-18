@@ -1,8 +1,10 @@
 import os
+import re
 import shutil
 import tarfile
 from collections import namedtuple
 
+import pipeline.domain.measures as measures
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.basetask as basetask
 import pipeline.infrastructure.callibrary as callibrary
@@ -187,49 +189,76 @@ class SerialUVcontSub(basetask.StandardTaskTemplate):
 
             # Using virtual spws for task parameter and tclean heuristics calls.
             # Need to specify real spws for uvcontsub2021.
-            real_spw = str(inputs.context.observing_run.virtual2real_spw_id(imaging_target['spw'], inputs.ms))
+            real_spw_ids = inputs.context.observing_run.virtual2real_spw_ids(imaging_target['spw'], inputs.ms)
+            if not isinstance(real_spw_ids, list):
+                single_id = inputs.context.observing_run.virtual2real_spw_id(imaging_target['spw'], inputs.ms)
+                real_spw_ids = [single_id] if single_id is not None else []
+            if not real_spw_ids:
+                continue
 
-            minimal_tclean_inputs = MinimalTcleanHeuristicsInputsGenerator(imaging_target['vis'],
-                                                                           imaging_target['field'],
-                                                                           imaging_target['intent'],
-                                                                           imaging_target['phasecenter'],
-                                                                           imaging_target['spw'],
-                                                                           imaging_target['spwsel_lsrk'],
-                                                                           imaging_target['specmode'])
-
-            fields[minimal_tclean_inputs.field] = True
-            real_spws[real_spw] = True
-            field_intent_spw_list.append({'field': imaging_target['field'],
-                                          'intent': imaging_target['intent'],
-                                          'spw': real_spw})
+            minimal_tclean_inputs = MinimalTcleanHeuristicsInputsGenerator(
+                imaging_target['vis'],
+                imaging_target['field'],
+                imaging_target['intent'],
+                imaging_target['phasecenter'],
+                imaging_target['spw'],
+                imaging_target['spwsel_lsrk'],
+                imaging_target['specmode'],
+            )
 
             # Convert the cont.dat frequency ranges to TOPO
-            (_, _, spw_ms_frame_freq_param_dict, _, _, _, _) = imaging_target['heuristics'].calc_ms_frame_ranges(minimal_tclean_inputs)
+            (_, _, spw_ms_frame_freq_param_dict, _, _, _, _) = imaging_target['heuristics'].calc_ms_frame_ranges(
+                minimal_tclean_inputs
+            )
 
             field_ids = imaging_target['heuristics'].field(minimal_tclean_inputs.intent, minimal_tclean_inputs.field)[0]
+            ms_key = os.path.basename(minimal_tclean_inputs.vis[0])
+            ms_freq_map = spw_ms_frame_freq_param_dict.get(
+                ms_key, spw_ms_frame_freq_param_dict.get(minimal_tclean_inputs.vis[0], {})
+            )
+            ms_freq_sel = ms_freq_map.get(minimal_tclean_inputs.spw, '')
 
-            fitspec[field_ids][real_spw]['chan'] = spw_ms_frame_freq_param_dict[minimal_tclean_inputs.vis[0]][minimal_tclean_inputs.spw]
+            for real_spw_id in real_spw_ids:
+                real_spw = str(real_spw_id)
+                spw_freq_sel = ms_freq_sel
+                if len(real_spw_ids) > 1 and ms_freq_sel:
+                    spw_obj = inputs.ms.get_spectral_window(real_spw_id)
+                    if spw_obj is None:
+                        continue
+                    spw_freq_sel = self._clip_freq_sel_to_spw(ms_freq_sel, spw_obj)
+                    if not spw_freq_sel:
+                        continue
 
-            # Collect frequency ranges for weblog
-            ms_frame_freq_fitorder_dict[minimal_tclean_inputs.field][real_spw]['freq'] = spw_ms_frame_freq_param_dict[minimal_tclean_inputs.vis[0]][minimal_tclean_inputs.spw]
+                fields[minimal_tclean_inputs.field] = True
+                real_spws[real_spw] = True
+                field_intent_spw_list.append(
+                    {'field': imaging_target['field'], 'intent': imaging_target['intent'], 'spw': real_spw}
+                )
 
-            # Default fit order
-            fitspec[field_ids][real_spw]['fitorder'] = 1
+                fitspec[field_ids][real_spw]['chan'] = spw_freq_sel
 
-            # Check for any user specified fit order.
-            user_fitorder = False
-            if minimal_tclean_inputs.field in fitorder:
-                if minimal_tclean_inputs.spw in fitorder[minimal_tclean_inputs.field]:
-                    fitspec[field_ids][real_spw]['fitorder'] = fitorder[minimal_tclean_inputs.field][minimal_tclean_inputs.spw]
+                # Collect frequency ranges for weblog
+                ms_frame_freq_fitorder_dict[minimal_tclean_inputs.field][real_spw]['freq'] = spw_freq_sel
+
+                # Default fit order
+                fitspec[field_ids][real_spw]['fitorder'] = 1
+
+                # Check for any user specified fit order.
+                user_fitorder = False
+                if minimal_tclean_inputs.field in fitorder and minimal_tclean_inputs.spw in fitorder[minimal_tclean_inputs.field]:
+                    fitspec[field_ids][real_spw]['fitorder'] = fitorder[minimal_tclean_inputs.field][
+                        minimal_tclean_inputs.spw
+                    ]
                     user_fitorder = True
 
-            # If there was no user defined fit order, check for hif_findcont flags.
-            if not user_fitorder:
-                if imaging_target['spwsel_low_bandwidth'] or imaging_target['spwsel_low_spread']:
+                # If there was no user defined fit order, check for hif_findcont flags.
+                if not user_fitorder and (imaging_target['spwsel_low_bandwidth'] or imaging_target['spwsel_low_spread']):
                     fitspec[field_ids][real_spw]['fitorder'] = 0
 
-            # Collect fit order for weblog
-            ms_frame_freq_fitorder_dict[minimal_tclean_inputs.field][real_spw]['fitorder'] = fitspec[field_ids][real_spw]['fitorder']
+                # Collect fit order for weblog
+                ms_frame_freq_fitorder_dict[minimal_tclean_inputs.field][real_spw]['fitorder'] = fitspec[field_ids][
+                    real_spw
+                ]['fitorder']
 
         result = UVcontSubResults()
         result.field_intent_spw_list = field_intent_spw_list
@@ -303,6 +332,25 @@ class SerialUVcontSub(basetask.StandardTaskTemplate):
         ms_list = self.inputs.context.observing_run.get_measurement_sets_of_type(uvcontsub_datatypes, msonly=True)
         telescope = self.inputs.context.project_summary.telescope
         return 'VLA' in telescope.upper() and not ms_list
+
+    @staticmethod
+    def _clip_freq_sel_to_spw(freq_sel: str, spw_obj) -> str:
+        """Clip a semicolon-separated frequency selection string to a SpectralWindow span."""
+        min_ghz = float(spw_obj.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+        max_ghz = float(spw_obj.max_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+        clipped: list[tuple[float, float]] = []
+        pattern = re.compile(r'([\d.eE+-]+)~([\d.eE+-]+)\s*(Hz|kHz|MHz|GHz|THz)?(?:\s+\S+)?')
+        unit_scale = {'Hz': 1e-9, 'kHz': 1e-6, 'MHz': 1e-3, 'GHz': 1.0, 'THz': 1e3}
+        for token in freq_sel.split(';'):
+            match = pattern.fullmatch(token.strip())
+            if not match:
+                continue
+            scale = unit_scale[match.group(3) or 'GHz']
+            lo = max(float(match.group(1)) * scale, min_ghz)
+            hi = min(float(match.group(2)) * scale, max_ghz)
+            if lo < hi:
+                clipped.append((lo, hi))
+        return ';'.join(f'{lo:.10f}~{hi:.10f}GHz' for lo, hi in clipped)
 
     @staticmethod
     def _copy_xml_files(vis, outputvis):
