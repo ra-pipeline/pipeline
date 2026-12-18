@@ -68,13 +68,15 @@ jobs:
         junit.xml
 
   test_macos:
+    # Skip tag pushes (which fire alongside main pushes for the same commit) and
+    # test only boundary CASA/Python environments to stay within GitHub's 5-runner
+    # concurrent macOS limit; ubuntu-24.04 covers the full matrix.
+    if: github.ref_type != 'tag'
     strategy:
       fail-fast: false
       matrix:
         pixi_env:
           - casa674-py312
-          - casa677-py312
-          - casa680-py312
           - casa680-py313
     name: "Unit Testing (macos-15, ${{ matrix.pixi_env }})"
 
