@@ -950,10 +950,15 @@ class MakeImList(basetask.StandardTaskTemplate):
                                         # Get all science spw IDs for this field and record the ones that are present in this MS
                                         field_intent_science_spwids = [spw_domain_obj.id for spw_domain_obj in field_domain_obj.valid_spws if spw_domain_obj.id in ms_science_spwids and field_intent[1] in spw_domain_obj.intents]
                                         # Record the virtual spwids
-                                        spwids_per_vis_and_field = [
-                                            inputs.context.observing_run.real2virtual_spw_id(spwid, ms_domain_obj)
+                                        target_spwids = set(map(int, spwids))
+                                        spwids_per_vis_and_field = sorted({
+                                            vid
                                             for spwid in field_intent_science_spwids
-                                            if inputs.context.observing_run.real2virtual_spw_id(spwid, ms_domain_obj) in list(map(int, spwids))]
+                                            for vid in self._resolve_virtual_spw_ids(
+                                                inputs.context.observing_run, spwid, ms_domain_obj
+                                            )
+                                            if vid in target_spwids
+                                        })
                                     else:
                                         spwids_per_vis_and_field = []
                                 except Exception as e:
@@ -1021,6 +1026,9 @@ class MakeImList(basetask.StandardTaskTemplate):
                                             if (
                                                 not valid_data[vis][field_intent][observed_spwid]
                                                 and vis in observed_vis_list
+                                                and self._resolve_real_spw_ids(
+                                                    inputs.context.observing_run, observed_spwid, ms_domain_obj
+                                                )
                                             ):
                                                 # Accumulate flagged spws by (vis, field_intent)
                                                 key = (vis, field_intent)
@@ -2008,15 +2016,29 @@ class MakeImList(basetask.StandardTaskTemplate):
                             band_spws.setdefault(v, []).append(str(virtual_spwid))
                 elif 'ALMA' in imaging_mode:
                     for spwid in spwlist:
-                        real_spw_ids = obs_run.virtual2real_spw_ids(int(spwid), ref_ms)
-                        if not isinstance(real_spw_ids, list):
-                            single_id = obs_run.virtual2real_spw_id(int(spwid), ref_ms)
-                            real_spw_ids = [single_id] if single_id is not None else []
-                        for real_spw_id in real_spw_ids:
+                        for real_spw_id in MakeImList._resolve_real_spw_ids(obs_run, int(spwid), ref_ms):
                             real_spw_obj = ref_ms.get_spectral_window(real_spw_id)
                             if real_spw_obj:
                                 band_spws.setdefault(real_spw_obj.band, []).append(spwid)
         return {band: sorted(set(spws), key=int) for band, spws in band_spws.items()}
+
+    @staticmethod
+    def _resolve_real_spw_ids(obs_run, spwid: int | str, ms) -> list[int]:
+        """Resolve a virtual SPW ID to matching real SPW IDs in ``ms``."""
+        real_spw_ids = obs_run.virtual2real_spw_ids(int(spwid), ms)
+        if isinstance(real_spw_ids, list):
+            return real_spw_ids
+        single_id = obs_run.virtual2real_spw_id(int(spwid), ms)
+        return [single_id] if single_id is not None else []
+
+    @staticmethod
+    def _resolve_virtual_spw_ids(obs_run, spwid: int | str, ms) -> list[int]:
+        """Resolve a real SPW ID in ``ms`` to matching virtual SPW IDs."""
+        virtual_spw_ids = obs_run.real2virtual_spw_ids(int(spwid), ms)
+        if isinstance(virtual_spw_ids, list):
+            return virtual_spw_ids
+        single_id = obs_run.real2virtual_spw_id(int(spwid), ms)
+        return [single_id] if single_id is not None else []
 
     def _get_spw_center_frequency_hz(self, spwid: str) -> float:
         """Return the minimum center frequency in Hz across contributing SPWs, or NaN on failure."""

@@ -397,3 +397,54 @@ def test_observing_run_n_to_1_lookup_and_real_spwsel_clipping(mock_env):
     assert run.get_real_spwsel(['0:240.0~241.0GHz'], [ms_split.name]) == [None]
     assert run.get_real_spwsel(['NONE'], [ms_split.name]) == [None]
     assert run.get_real_spwsel(['NONE,0'], [ms_split.name]) == ['16,17']
+
+
+def test_get_measurement_sets_of_type_skips_sparse_eb_for_spw(mock_env):
+    """Sparse EBs lacking a requested SPW are skipped instead of querying all SPWs."""
+    from pipeline.domain.datatype import DataType
+
+    run = observingrun.ObservingRun()
+    ms_sparse = _StubMS(
+        'uid___A002_X000000_X000.ms',
+        [_make_spw(0, 'X100001#X111111#ALMA_RB_06#BB_1#SW-01#FULL_RES')],
+    )
+    ms_with_spw = _StubMS(
+        'uid___A002_X000000_X001.ms',
+        [
+            _make_spw(0, 'X100001#X111111#ALMA_RB_06#BB_1#SW-01#FULL_RES'),
+            _make_spw(
+                16,
+                'X100002#X222222#ALMA_RB_06#BB_2#SW-02#FULL_RES',
+                min_freq_hz=234.0e9,
+                max_freq_hz=236.0e9,
+            ),
+        ],
+    )
+
+    calls: list[tuple[str, str | None]] = []
+
+    def _make_get_data_column(ms_name: str, valid_spws: set[str]):
+        def _get_data_column(_dtype, _source=None, spw=None):
+            calls.append((ms_name, spw))
+            if spw is None or set(spw.split(',')).issubset(valid_spws):
+                return 'DATA'
+            return None
+
+        return _get_data_column
+
+    ms_sparse.get_data_column = _make_get_data_column(ms_sparse.name, {'0'})
+    ms_with_spw.get_data_column = _make_get_data_column(ms_with_spw.name, {'0', '16'})
+
+    run.add_measurement_set(ms_sparse)
+    run.add_measurement_set(ms_with_spw)
+
+    found, dtype = run.get_measurement_sets_of_type(
+        [DataType.REGCAL_CONTLINE_SCIENCE],
+        msonly=False,
+        source='TARGET_A',
+        spw='16',
+    )
+
+    assert dtype == DataType.REGCAL_CONTLINE_SCIENCE
+    assert list(found.keys()) == [ms_with_spw]
+    assert calls == [(ms_with_spw.name, '16')]

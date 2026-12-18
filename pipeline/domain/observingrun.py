@@ -362,10 +362,16 @@ class ObservingRun(object):
                 if isinstance(vis, list):
                     if ms.name not in vis:
                         continue
-                if spw is not None:
-                    real_spw_ids = ','.join(str(self.virtual2real_spw_id(spw_id, ms)) for spw_id in spw.split(',') if self.virtual2real_spw_id(spw_id, ms) is not None)
-                    if not real_spw_ids:
-                        real_spw_ids = None
+                if spw not in (None, ''):
+                    matched_real_ids = [
+                        str(real_id)
+                        for spw_id in spw.split(',')
+                        if spw_id.strip()
+                        for real_id in self.virtual2real_spw_ids(spw_id, ms)
+                    ]
+                    if not matched_real_ids:
+                        continue
+                    real_spw_ids = ','.join(dict.fromkeys(matched_real_ids))
                 else:
                     real_spw_ids = None
                 dcol = ms.get_data_column(dtype, source, real_spw_ids)

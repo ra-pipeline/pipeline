@@ -102,3 +102,23 @@ def test_get_spw_center_frequency_hz_uses_lowest_across_contributors() -> None:
     task.heuristics = heuristics
 
     assert task._get_spw_center_frequency_hz('0') == pytest.approx(220.0e9)
+
+
+def test_resolve_virtual_and_real_spw_ids_support_multi_match_and_fallback() -> None:
+    """Verify MakeImList SPW helpers handle multi-virtual matches, sparse MSes, and 1-to-1 mocks."""
+    obs_run = mock.MagicMock(spec=ObservingRun)
+    obs_run.real2virtual_spw_ids.return_value = [17, 19]
+    obs_run.virtual2real_spw_ids.return_value = []
+    ms = mock.MagicMock()
+
+    assert MakeImList._resolve_virtual_spw_ids(obs_run, 20, ms) == [17, 19]
+    assert MakeImList._resolve_real_spw_ids(obs_run, 21, ms) == []
+
+    legacy_run = mock.MagicMock()
+    legacy_run.real2virtual_spw_ids.return_value = mock.MagicMock()
+    legacy_run.real2virtual_spw_id.return_value = 5
+    legacy_run.virtual2real_spw_ids.return_value = mock.MagicMock()
+    legacy_run.virtual2real_spw_id.return_value = None
+
+    assert MakeImList._resolve_virtual_spw_ids(legacy_run, 5, ms) == [5]
+    assert MakeImList._resolve_real_spw_ids(legacy_run, 5, ms) == []
