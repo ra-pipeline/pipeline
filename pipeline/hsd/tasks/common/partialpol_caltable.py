@@ -28,7 +28,17 @@ def get_partialpol_commands_caltable(caltable: str) -> list[str]:
     antennas, spws, fields = _get_metadata_from_caltable(caltable)
 
     with casa_tools.TableReader(caltable) as tb:
-        for a, s, f in itertools.product(antennas, spws, fields):
+        # filter singlepol spw
+        # NB: caltable has two pols even for singlepol spw and
+        #     the second pol is fully flagged for singlepol case
+        ms_name = tb.getkeyword("MSName")
+        num_pol_per_spw = _get_num_pol(ms_name, spws)
+        multipol_spws = filter(
+            lambda spw: num_pol_per_spw.get(spw, 0) > 1,
+            spws
+        )
+
+        for a, s, f in itertools.product(antennas, multipol_spws, fields):
             time_unit = tb.getcolkeyword("TIME", "QuantumUnits")[0]
             interval_unit = tb.getcolkeyword("INTERVAL", "QuantumUnits")[0]
             taql = "&&".join([
@@ -70,6 +80,29 @@ def get_partialpol_commands_caltable(caltable: str) -> list[str]:
     return cmds
 
 
+def _get_num_pol(vis: str, spws: list[int]) -> dict[int, int]:
+    """Get number of polarizations per spw.
+
+    Args:
+        vis: The MS name.
+        spws: List of spw ids.
+
+    Returns:
+        Dictionary representing number of polarizations
+        per given spw ids.
+    """
+    num_pol = {}
+
+    with casa_tools.MSMDReader(vis) as msmd:
+        for spw in spws:
+            ddid = msmd.datadescids(spw)[0]
+            polid = msmd.polidfordatadesc(ddid)
+            npol = msmd.ncorrforpol(polid)
+            num_pol[spw] = npol
+
+    return num_pol
+
+
 def _get_metadata_from_caltable(caltable: str) -> tuple[list[int], list[int], list[int]]:
     """Get the unique antennas, spws, and fields from the caltable.
 
@@ -96,9 +129,6 @@ def _get_partialpol_channels(flag: np.ndarray) -> dict[int, np.ndarray]:
     """
     pol_axis = 0
     num_pol = flag.shape[pol_axis]
-    if num_pol == 1:
-        # this flagging doesn't apply single polarization data
-        return {}
 
     # count number of flagged polarizations
     num_flagged = np.count_nonzero(flag, axis=pol_axis)
