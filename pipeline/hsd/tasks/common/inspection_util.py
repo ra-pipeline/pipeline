@@ -8,14 +8,14 @@ import pipeline.domain.measures as measures
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.tablereader as tablereader
 from pipeline.domain.singledish import MSReductionGroupDesc
-from pipeline.domain.spectralwindow import match_spw_basename
+from pipeline.domain.spectralwindow import find_matching_spws
 from pipeline.infrastructure import casa_tools
 from pipeline.infrastructure.utils import relative_path
 
 from ... import heuristics
 
 if TYPE_CHECKING:
-    from pipeline.domain import MeasurementSet, ObservingRun
+    from pipeline.domain import MeasurementSet, ObservingRun, SpectralWindow
 
 LOG = infrastructure.logging.get_logger(__name__)
 
@@ -144,19 +144,17 @@ def merge_reduction_group(observing_run: ObservingRun,
             observing_run.ms_reduction_group[key] = mydesc
 
 def inspect_reduction_group(ms: MeasurementSet) -> dict[int, MSReductionGroupDesc]:
-    """
-    Inspect MS and define Reduction Group Description of the MS.
+    """Inspect MS and define Reduction Group Description of the MS.
 
     Args:
-        ms: An MS domain object to inspect
+        ms: An MS domain object to inspect.
 
-    Retruns:
+    Returns:
         A dictionary of reduction group ID (key) and reduction group
         description (value).
     """
-    reduction_group = {}
-    group_spw_names = {}
-    ms = ms
+    reduction_group: dict[int, MSReductionGroupDesc] = {}
+    group_entries: dict[int, tuple[SpectralWindow, str]] = {}
     science_windows = ms.get_spectral_windows(science_windows_only=True)
     if hasattr(ms, 'calibration_strategy'):
         field_list = ms.calibration_strategy['field_strategy'].keys()
@@ -170,26 +168,35 @@ def inspect_reduction_group(ms: MeasurementSet) -> dict[int, MSReductionGroupDes
         for spw in science_windows:
             spw_name = spw.name
             nchan = spw.num_channels
-            min_frequency = float(spw._min_frequency.value)
-            max_frequency = float(spw._max_frequency.value)
-            if len(spw_name) > 0:
-                # grouping by name
-                match =__find_match_by_name(spw_name, field_name, group_spw_names)
-            else:
-                # grouping by frequency range
-                match = __find_match_by_coverage(nchan, min_frequency, max_frequency,
-                                                      reduction_group, fraction=0.99, field_name=field_name)
-            if match == False:
-                # add new group
+            min_frequency = float(spw.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
+            max_frequency = float(spw.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
+            if len(spw_name) == 0:
+                LOG.warning(
+                    'Creating reduction group by frequency overlap. This may not be proper if observation dates '
+                    'extend over long period.'
+                )
+
+            field_groups = [
+                (group_key, group_spw)
+                for group_key, (group_spw, group_field_name) in group_entries.items()
+                if group_field_name == field_name
+            ]
+            matched_spws = find_matching_spws(spw, [group_spw for _, group_spw in field_groups])
+            if not matched_spws:
+                # Add new group
                 key = len(reduction_group)
-                group_spw_names[key] = (spw_name, field_name)
-                newgroup = MSReductionGroupDesc(spw_name=spw_name,
-                                                min_frequency=min_frequency,
-                                                max_frequency=max_frequency,
-                                                nchan=nchan, field=field)
+                group_entries[key] = (spw, field_name)
+                newgroup = MSReductionGroupDesc(
+                    spw_name=spw_name,
+                    min_frequency=min_frequency,
+                    max_frequency=max_frequency,
+                    nchan=nchan,
+                    field=field,
+                )
                 reduction_group[key] = newgroup
             else:
-                key = match
+                matched_spw = matched_spws[0]
+                key = next(group_key for group_key, group_spw in field_groups if group_spw is matched_spw)
             ### Check existance of antenna, spw, field combination in MS
             ddid = ms.get_data_description(spw=spw)
             with casa_tools.TableReader(ms.name) as tb:
@@ -201,72 +208,3 @@ def inspect_reduction_group(ms: MeasurementSet) -> dict[int, MSReductionGroupDes
                 reduction_group[key].add_member(ms, ant_id, spw.id, field_id)
 
     return reduction_group
-
-def __find_match_by_name(spw_name: str, field_name: str,
-                         group_names: dict[int, tuple[int, int]]) -> int:
-    """
-    Return a group ID that matches given spw and field.
-
-    Args:
-        spw_name: Name of spectral window to match
-        field_name: Name of field to match
-        group_names: Group information dictionary to search. Keys of dictionary
-            are group IDs and values are a tuple of spw and field names.
-
-    Returns:
-        A group ID that matches spw_name and field_name.
-    """
-    match = False
-    for group_key, names in group_names.items():
-        group_spw_name = names[0]
-        group_field_name = names[1]
-        if group_spw_name == '':
-            raise RuntimeError('Got empty group spectral window name')
-        elif match_spw_basename(spw_name, group_spw_name) and field_name == group_field_name:
-            match = group_key
-            break
-    return match
-
-def __find_match_by_coverage(nchan: int, min_frequency: float,
-                             max_frequency: float,
-                             reduction_group: dict[int, MSReductionGroupDesc],
-                             fraction: float=0.99,
-                             field_name: str | None=None) -> int:
-    """
-    Return a group ID that matches search criteria.
-
-    Search reduction_group and find a reduction group that matches field_name
-    and spw criteria (number of channels and frequency overlap). If field_name
-    is not given, the first group ID that match spw criteria is retruned.
-
-    Args:
-        nchan: Number of channels in an spw to match
-        min_frequency: The minimum frequency of the spw in the unit of Hz
-        max_frequency: The maximum frequency of the spw in the unit of Hz
-        reduction_group: A reduction group dictionary to search for match. Key
-            of dictionary are group IDs and values are reduction group
-            descriptions.
-        fraction: The minimum overlapping fraction of spw
-        field_name: Name of field to match
-
-    Return:
-        A reduction group ID.
-    """
-    if fraction <= 0 or fraction > 1.0:
-        raise ValueError("overlap fraction should be between 0.0 and 1.0")
-    LOG.warning("Creating reduction group by frequency overlap. This may not be proper if observation dates extend"
-                " over long period.")
-    match = False
-    for group_key, group_desc in reduction_group.items():
-        group_field_name = group_desc.field
-        if field_name is not None and group_field_name != field_name:
-            continue
-        group_range = group_desc.frequency_range
-        group_nchan = group_desc.nchan
-        overlap = max(0.0, min(group_range[1], max_frequency) - max(group_range[0], min_frequency))
-        width = max(group_range[1], max_frequency) - min(group_range[0], min_frequency)
-        coverage = overlap/width
-        if nchan == group_nchan and coverage >= fraction:
-            match = group_key
-            break
-    return match

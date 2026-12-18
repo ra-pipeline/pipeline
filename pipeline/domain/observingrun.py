@@ -11,13 +11,13 @@ import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.utils as utils
 
 from .datatype import TYPE_PRIORITY_ORDER
-from .spectralwindow import match_spw_basename
+from .spectralwindow import find_matching_spws, match_spw_basename
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from datetime import datetime
 
-    from pipeline.domain import DataType, MeasurementSet
+    from pipeline.domain import DataType, MeasurementSet, SpectralWindow
 
 LOG = infrastructure.get_logger(__name__)
 
@@ -102,11 +102,25 @@ class ObservingRun(object):
 
         eb_name = os.path.basename(ms.name).replace('.ms', '')
 
+        virtual_spws: dict[str, SpectralWindow] = {}
+        for name in self.virtual_science_spw_ids.values():
+            existing_spw = self._get_science_spw_by_name(name)
+            if existing_spw is not None:
+                virtual_spws[name] = existing_spw
+
         for s in ms.get_spectral_windows(science_windows_only=True):
-            # Find all close-matching SPW names from the virtual-id->spw-name mapping table
-            # PIPE-2616: match shared ending substrings to accommodate SPW naming convention
-            # changes introduced in ALMA Cycle-12 with additional group ID tags.
-            matches = [name for name in self.virtual_science_spw_ids.values() if match_spw_basename(s.name, name)]
+            # Find close-matching SPWs in the virtual-id->spw-name table using tiered matching
+            # (basename suffix, Cycle 12+ grouping_id+suffix, or frequency coverage overlap).
+            candidate_spws = list(virtual_spws.values())
+            unbacked_names = [name for name in self.virtual_science_spw_ids.values() if name not in virtual_spws]
+            matches = [spw.name for spw in find_matching_spws(s, candidate_spws)]
+            if not matches and unbacked_names:
+                # Fallback for any pre-populated virtual_science_spw_ids entries without an MS object.
+                matches = [
+                    name
+                    for name in unbacked_names
+                    if len(s.name) >= 5 and len(name) >= 5 and match_spw_basename(s.name, name)
+                ]
 
             match_count = len(matches)
 
@@ -157,6 +171,7 @@ class ObservingRun(object):
                 # Create new virtual SPW entry
                 self.virtual_science_spw_ids[new_virtual_spw_id] = s.name
                 self.virtual_science_spw_names[s.name] = new_virtual_spw_id
+                virtual_spws[s.name] = s
 
         self.measurement_sets.append(ms)
         self.measurement_sets.sort(key=sort_measurement_set)
@@ -303,8 +318,15 @@ class ObservingRun(object):
             else:
                 return collections.OrderedDict(), None
 
-    @staticmethod
-    def get_real_spw_id_by_name(spw_name: str | None, target_ms: MeasurementSet) -> int | None:
+    def _get_science_spw_by_name(self, spw_name: str) -> SpectralWindow | None:
+        """Return the first science SpectralWindow matching ``spw_name`` across registered MSes."""
+        for ms in self.measurement_sets:
+            for spw in ms.get_spectral_windows(science_windows_only=True):
+                if spw.name == spw_name:
+                    return spw
+        return None
+
+    def get_real_spw_id_by_name(self, spw_name: str | None, target_ms: MeasurementSet) -> int | None:
         """Translate a (science) spw name to the real spw ID for a given MS.
 
         Args:
@@ -315,17 +337,30 @@ class ObservingRun(object):
             Real spectral window ID for given spectral window name in given MS,
             or None if name was not found in the given MS.
         """
+        if spw_name is None:
+            return None
+
+        target_spws = target_ms.get_spectral_windows(science_windows_only=True)
+        source_spw = self._get_science_spw_by_name(spw_name)
+        if source_spw is not None:
+            matches = find_matching_spws(source_spw, target_spws)
+        else:
+            matches = [
+                spw
+                for spw in target_spws
+                if len(spw.name) >= 5 and len(spw_name) >= 5 and match_spw_basename(spw.name, spw_name)
+            ]
+
         spw_id = None
-        for spw in target_ms.get_spectral_windows(science_windows_only=True):
-            if match_spw_basename(spw.name, spw_name):
-                if spw_id is not None:
-                    eb_name = os.path.basename(target_ms.name).replace('.ms', '')
-                    msg = (
-                        f'Found more than one match for SPW name "{spw_name}" in '
-                        f'MS "{eb_name}". Virtual SPW ID mapping might be incorrect.'
-                    )
-                    LOG.warning(msg)
-                spw_id = spw.id
+        for spw in matches:
+            if spw_id is not None:
+                eb_name = os.path.basename(target_ms.name).replace('.ms', '')
+                msg = (
+                    f'Found more than one match for SPW name "{spw_name}" in '
+                    f'MS "{eb_name}". Virtual SPW ID mapping might be incorrect.'
+                )
+                LOG.warning(msg)
+            spw_id = spw.id
         return spw_id
 
     def get_virtual_spw_id_by_name(self, spw_name: str) -> int | None:

@@ -11,7 +11,7 @@ import traceback
 from inspect import signature
 from typing import TYPE_CHECKING
 
-from pipeline.domain.spectralwindow import match_spw_basename
+from pipeline.domain.spectralwindow import find_matching_spws
 from pipeline.infrastructure import basetask, exceptions, logging
 
 from . import daskhelpers
@@ -303,13 +303,11 @@ def remove_unexpected_args(fn, fn_args):
 
 
 def get_spwmap(source_ms: MeasurementSet, target_ms: MeasurementSet) -> dict[int, int]:
-    """Generates a SPW ID mapping between two MeasurementSets.
+    """Generate a SPW ID mapping between two MeasurementSets.
 
-    This function creates a mapping dictionary that associates SPW IDs from the
-    source MeasurementSet to their corresponding IDs in the target MeasurementSet.
-    The mapping relies on matching SPW basenames. Only science SPWs whose basenames are
-    found in both the source and target MeasurementSets will be included in the
-    final mapping.
+    Maps science SPW IDs from ``source_ms`` to their matching science SPW IDs in
+    ``target_ms`` using :func:`pipeline.domain.spectralwindow.find_matching_spws`.
+    Only science SPWs with a match in ``target_ms`` are included.
 
     Args:
         source_ms: Source MeasurementSet containing SPWs to be mapped from.
@@ -318,36 +316,25 @@ def get_spwmap(source_ms: MeasurementSet, target_ms: MeasurementSet) -> dict[int
     Returns:
         A dictionary mapping source SPW IDs (keys) to target SPW IDs (values).
     """
-    spw_id_map = {}
+    spw_id_map: dict[int, int] = {}
 
-    # SPW names aren't guaranteed to be unique over the entire MS.
-    # While they tend to be unique within science intents, they can repeat
-    # in non-science spectral windows (e.g., for pointing or sideband scans).
-    # If not filtered, these non-science SPWs could lead to incorrect mappings
-    # or collisions with science windows. Therefore, we only consider
-    # relevant science spectral windows for mapping.
-
+    # Filter to science SPWs to avoid collisions with non-science windows (e.g. pointing/sideband).
+    target_spws = target_ms.get_spectral_windows(science_windows_only=True)
     for spw_source in source_ms.get_spectral_windows(science_windows_only=True):
-        matched_target_spw_id = None
-
-        for spw_target in target_ms.get_spectral_windows(science_windows_only=True):
-            # Check if the base names of the SPWs match
-            if match_spw_basename(spw_source.name, spw_target.name):
-                if matched_target_spw_id is not None:
-                    target_ms_basename = os.path.basename(target_ms.name).replace('.ms', '')
-                    source_ms_basename = os.path.basename(source_ms.name).replace('.ms', '')
-                    msg = (
-                        f'Multiple matches found for SPW name "{spw_source.name}" in MS '
-                        f'"{target_ms_basename}". The SPW ID mapping from {target_ms_basename} to '
-                        f'{source_ms_basename} might be incorrect.'
-                    )
-                    LOG.warning(msg)
-                matched_target_spw_id = spw_target.id
-
-        # Only science SPWs with their basenames referenced in both target and source MSes
-        # will be present in the mapping dictionary.
-        if matched_target_spw_id is not None:
-            spw_id_map[spw_source.id] = matched_target_spw_id
+        matches = find_matching_spws(spw_source, target_spws)
+        if len(matches) > 1:
+            target_ms_basename = os.path.basename(target_ms.name).replace('.ms', '')
+            source_ms_basename = os.path.basename(source_ms.name).replace('.ms', '')
+            LOG.warning(
+                'Multiple matches found for SPW name "%s" in MS "%s". '
+                'The SPW ID mapping from %s to %s might be incorrect.',
+                spw_source.name,
+                target_ms_basename,
+                target_ms_basename,
+                source_ms_basename,
+            )
+        if matches:
+            spw_id_map[spw_source.id] = matches[-1].id
 
     return spw_id_map
 

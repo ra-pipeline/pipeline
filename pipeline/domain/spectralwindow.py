@@ -656,3 +656,170 @@ def match_spw_basename(name1: str, name2: str) -> bool:
         raise ValueError(msg)
 
     return name1.endswith(name2) or name2.endswith(name1)
+
+
+def _extract_spw_suffix(spw_name: str) -> str | None:
+    """Extract the receiver/baseband/subwindow suffix from an ALMA SPW name."""
+    parts = spw_name.split('#')
+    for idx, part in enumerate(parts):
+        if part.startswith('ALMA'):
+            return '#'.join(parts[idx:])
+    for idx, part in enumerate(parts):
+        if part.startswith('BB_'):
+            return '#'.join(parts[idx:])
+    return None
+
+
+def _match_spw_by_basename(name1: str, name2: str) -> bool:
+    """Run ``match_spw_basename`` when both names meet its minimum length."""
+    min_length = 5
+    if len(name1) < min_length or len(name2) < min_length:
+        return False
+    return match_spw_basename(name1, name2)
+
+
+def _match_spw_by_grouping_id(spw1: SpectralWindow, spw2: SpectralWindow) -> bool:
+    """Match Cycle 12+ ALMA SPWs sharing a ``grouping_id`` and baseband/subwindow suffix."""
+    if not spw1.grouping_id or not spw2.grouping_id:
+        return False
+    if spw1.grouping_id != spw2.grouping_id:
+        return False
+    suffix1 = _extract_spw_suffix(spw1.name)
+    suffix2 = _extract_spw_suffix(spw2.name)
+    return suffix1 is not None and suffix1 == suffix2
+
+
+def _has_conflicting_subwindow(spw1: SpectralWindow, spw2: SpectralWindow) -> bool:
+    """Return True if both SPWs share a GOUS or SpectralSpec but have distinct subwindow suffixes."""
+    same_group = bool(spw1.grouping_id and spw1.grouping_id == spw2.grouping_id)
+    same_spec = bool(spw1.spectralspec and spw1.spectralspec == spw2.spectralspec)
+    if not (same_group or same_spec):
+        return False
+    suffix1 = _extract_spw_suffix(spw1.name)
+    suffix2 = _extract_spw_suffix(spw2.name)
+    return suffix1 is not None and suffix2 is not None and suffix1 != suffix2
+
+
+def _validate_coverage_fraction(fraction: float) -> None:
+    """Validate that a frequency-coverage overlap fraction is in ``(0.0, 1.0]``."""
+    if fraction <= 0 or fraction > 1.0:
+        raise ValueError('overlap fraction should be between 0.0 and 1.0')
+
+
+def match_spw_by_coverage(
+    spw1: SpectralWindow,
+    spw2: SpectralWindow,
+    *,
+    fraction: float = 0.99,
+    match_nchan: bool = True,
+) -> bool:
+    """Determine if two SPWs match by physical frequency coverage overlap.
+
+    Args:
+        spw1: First spectral window to compare.
+        spw2: Second spectral window to compare.
+        fraction: Minimum overlap-to-union ratio required, in ``(0.0, 1.0]``.
+        match_nchan: If True, also require ``spw1.num_channels == spw2.num_channels``.
+
+    Returns:
+        True if the spectral windows meet the channel and frequency-overlap criteria.
+
+    Raises:
+        ValueError: If ``fraction`` is not in ``(0.0, 1.0]``.
+    """
+    _validate_coverage_fraction(fraction)
+    if match_nchan and spw1.num_channels != spw2.num_channels:
+        return False
+
+    min1 = float(spw1.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
+    max1 = float(spw1.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
+    min2 = float(spw2.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
+    max2 = float(spw2.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
+
+    overlap = max(0.0, min(max1, max2) - max(min1, min2))
+    width = max(max1, max2) - min(min1, min2)
+    if width <= 0.0:
+        return False
+    return (overlap / width) >= fraction
+
+
+def match_spw(
+    spw1: SpectralWindow,
+    spw2: SpectralWindow,
+    *,
+    coverage_fraction: float = 0.99,
+    match_nchan: bool = True,
+) -> bool:
+    """Determine whether two SpectralWindow objects represent the same spectral setup.
+
+    Applies a three-tier fallback chain:
+    1. Name-basename suffix matching via :func:`match_spw_basename` (when both names
+       have at least 5 characters).
+    2. Cycle 12+ ``grouping_id`` plus ALMA baseband/subwindow suffix equality.
+    3. Physical frequency-coverage overlap via :func:`match_spw_by_coverage` (skipped
+       when both windows belong to the same ``grouping_id`` or ``spectralspec`` with
+       explicitly different baseband/subwindow suffixes).
+
+    Args:
+        spw1: First spectral window to compare.
+        spw2: Second spectral window to compare.
+        coverage_fraction: Minimum overlap-to-union ratio for frequency-coverage fallback.
+        match_nchan: If True, require equal channel counts for frequency-coverage fallback.
+
+    Returns:
+        True if the two spectral windows match under any tier of the fallback chain.
+    """
+    _validate_coverage_fraction(coverage_fraction)
+    if _match_spw_by_basename(spw1.name, spw2.name):
+        return True
+    if _match_spw_by_grouping_id(spw1, spw2):
+        return True
+    if _has_conflicting_subwindow(spw1, spw2):
+        return False
+    return match_spw_by_coverage(spw1, spw2, fraction=coverage_fraction, match_nchan=match_nchan)
+
+
+def find_matching_spws(
+    spw: SpectralWindow,
+    candidates: Iterable[SpectralWindow],
+    *,
+    coverage_fraction: float = 0.99,
+    match_nchan: bool = True,
+) -> list[SpectralWindow]:
+    """Find candidate SpectralWindows matching ``spw`` using tiered fallback order.
+
+    Evaluates all candidates at each tier before falling back to the next tier:
+    1. :func:`match_spw_basename`
+    2. Cycle 12+ ``grouping_id`` + baseband/subwindow suffix check
+    3. Physical frequency-coverage overlap (for candidates without conflicting
+       baseband/subwindow suffixes within the same ``grouping_id`` or ``spectralspec``)
+
+    Args:
+        spw: Reference spectral window to match.
+        candidates: Candidate spectral windows to search.
+        coverage_fraction: Minimum overlap-to-union ratio for frequency-coverage fallback.
+        match_nchan: If True, require equal channel counts for frequency-coverage fallback.
+
+    Returns:
+        List of matching candidate spectral windows from the highest-priority tier
+        that produced at least one match, or an empty list if none matched.
+    """
+    _validate_coverage_fraction(coverage_fraction)
+    candidate_list = list(candidates)
+    if not candidate_list:
+        return []
+
+    basename_matches = [c for c in candidate_list if _match_spw_by_basename(spw.name, c.name)]
+    if basename_matches:
+        return basename_matches
+
+    grouping_matches = [c for c in candidate_list if _match_spw_by_grouping_id(spw, c)]
+    if grouping_matches:
+        return grouping_matches
+
+    return [
+        c
+        for c in candidate_list
+        if not _has_conflicting_subwindow(spw, c)
+        and match_spw_by_coverage(spw, c, fraction=coverage_fraction, match_nchan=match_nchan)
+    ]
