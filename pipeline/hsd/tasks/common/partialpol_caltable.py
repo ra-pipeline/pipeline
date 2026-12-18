@@ -39,6 +39,7 @@ def get_partialpol_commands_caltable(caltable: str) -> list[str]:
         )
 
         for a, s, f in itertools.product(antennas, multipol_spws, fields):
+            LOG.debug(f"Processing antenna {a} spw {s} field {f}")
             time_unit = tb.getcolkeyword("TIME", "QuantumUnits")[0]
             interval_unit = tb.getcolkeyword("INTERVAL", "QuantumUnits")[0]
             taql = "&&".join([
@@ -64,7 +65,6 @@ def get_partialpol_commands_caltable(caltable: str) -> list[str]:
                 # generate the flagging commands for this combination
                 time = selected.getcol("TIME")
                 interval = selected.getcol("INTERVAL")
-                cmds = []
                 qa = casa_tools.quanta
                 for row, chans in partialpol_channels.items():
                     time_quantity = qa.quantity(time[row], time_unit)
