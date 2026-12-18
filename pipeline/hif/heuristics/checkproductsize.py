@@ -15,11 +15,25 @@ class CheckProductSizeHeuristics:
         self.inputs = inputs
         self.context = inputs.context
 
+    def _get_spw_contributors(self, spw_id: int | str) -> list:
+        """Return all SpectralWindow objects across MSes matching virtual SPW ID ``spw_id``."""
+        obs_run = self.context.observing_run
+        contributors = []
+        for ms in obs_run.measurement_sets:
+            real_ids = obs_run.virtual2real_spw_ids(int(spw_id), ms)
+            if not isinstance(real_ids, list):
+                single_id = obs_run.virtual2real_spw_id(int(spw_id), ms)
+                real_ids = [single_id] if single_id is not None else []
+            for real_id in real_ids:
+                spw_obj = ms.get_spectral_window(real_id)
+                if spw_obj is not None:
+                    contributors.append(spw_obj)
+        return contributors
+
     def calculate_sizes(self, imlist):
         cubesizes = {}
         productsizes = {}
         total_productsize = 0.0
-        ref_ms = self.context.observing_run.measurement_sets[0]
         for target in imlist:
             nx, ny = target['imsize']
 
@@ -29,8 +43,12 @@ class CheckProductSizeHeuristics:
                 nbin = 1
 
             if target['specmode'] == 'cube':
-                real_spw = self.context.observing_run.virtual2real_spw_id(int(target['spw']), ref_ms)
-                nchan = ref_ms.get_spectral_window(real_spw).num_channels
+                contributors = self._get_spw_contributors(target['spw'])
+                if not contributors:
+                    ref_ms = self.context.observing_run.measurement_sets[0]
+                    real_spw = self.context.observing_run.virtual2real_spw_id(int(target['spw']), ref_ms)
+                    contributors = [ref_ms.get_spectral_window(real_spw)]
+                nchan = max(spw_obj.num_channels for spw_obj in contributors)
                 cubesize = 4. * nx * ny * nchan / nbin / 1e9
             # Handle the 'cont' specmode case
             else:
@@ -94,14 +112,25 @@ class CheckProductSizeHeuristics:
         fields = sorted({i['field'] for i in imlist})
         nfields = len(fields)
         spws = list({i['spw'] for i in imlist})
-        ref_ms = self.context.observing_run.measurement_sets[0]
-        real_spws = [self.context.observing_run.virtual2real_spw_id(int(spw), ref_ms) for spw in spws]
-        nchans = dict([(spw, ref_ms.get_spectral_window(real_spw).num_channels) for spw, real_spw in zip(spws, real_spws)])
-        frequencies = dict([(spw, float(ref_ms.get_spectral_window(real_spw).centre_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)) for spw, real_spw in zip(spws, real_spws)])
-        ch_width_ratios = dict([(spw, \
-            float(ref_ms.get_spectral_window(real_spw).channels[0].effective_bw.convert_to(measures.FrequencyUnits.HERTZ).value) / \
-            float(ref_ms.get_spectral_window(real_spw).channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)) \
-            for spw, real_spw in zip(spws, real_spws)])
+        nchans = {}
+        frequencies = {}
+        ch_width_ratios = {}
+        for spw in spws:
+            contributors = self._get_spw_contributors(spw)
+            if not contributors:
+                ref_ms = self.context.observing_run.measurement_sets[0]
+                real_spw = self.context.observing_run.virtual2real_spw_id(int(spw), ref_ms)
+                contributors = [ref_ms.get_spectral_window(real_spw)]
+            nchans[spw] = max(spw_obj.num_channels for spw_obj in contributors)
+            frequencies[spw] = min(
+                float(spw_obj.centre_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)
+                for spw_obj in contributors
+            )
+            ch_width_ratios[spw] = max(
+                float(spw_obj.channels[0].effective_bw.convert_to(measures.FrequencyUnits.HERTZ).value)
+                / float(spw_obj.channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)
+                for spw_obj in contributors
+            )
 
         if nfields == 0:
             LOG.warning("Cannot determine any default specmode='cube' imaging targets")

@@ -246,10 +246,8 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
 
         repr_field = list(image_heuristics.field_intent_list('TARGET', repr_source))[0][0]
 
-        repr_ms = self.inputs.ms[0]
-        real_repr_spw = context.observing_run.virtual2real_spw_id(int(repr_spw), repr_ms)
-        real_repr_spw_obj = repr_ms.get_spectral_window(real_repr_spw)
-        single_continuum = any(['Single_Continuum' in t for t in real_repr_spw_obj.transitions])
+        repr_ms, real_repr_spw_obj = self._resolve_repr_spw(image_heuristics, repr_spw, self.inputs.ms, context)
+        single_continuum = any('Single_Continuum' in t for t in real_repr_spw_obj.transitions)
 
         # Get the array
         diameter = min([a.diameter for a in repr_ms.antennas])
@@ -638,3 +636,15 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
 
     def analyse(self, results):
         return results
+
+    @staticmethod
+    def _resolve_repr_spw(image_heuristics, repr_spw: int | str, ms_list: list, context):
+        """Return ``(repr_ms, real_repr_spw_obj)`` from the coarsest MS contributor."""
+        contributor = image_heuristics._get_coarsest_spw_contributor(
+            int(repr_spw), vislist=[ms.name for ms in ms_list]
+        )
+        if contributor is not None:
+            return contributor
+        repr_ms = ms_list[0]
+        real_repr_spw = context.observing_run.virtual2real_spw_id(int(repr_spw), repr_ms)
+        return repr_ms, repr_ms.get_spectral_window(real_repr_spw)
