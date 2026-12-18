@@ -336,3 +336,62 @@ def test_observing_run_multiple_matches_log_error_and_warning(mock_env, caplog):
     with caplog.at_level(logging.ERROR):
         run.add_measurement_set(ms_cross_gous)
     assert 'Found multiple matches' in caplog.text
+
+
+def test_observing_run_n_to_1_lookup_and_real_spwsel_clipping(mock_env):
+    """N-to-1 helpers return all matching real/virtual SPWs and clip frequency selections."""
+    run = observingrun.ObservingRun()
+    ms_ref = _StubMS(
+        'uid___A002_X000000_X000.ms',
+        [
+            _make_spw(
+                0,
+                'X100001#X111111#ALMA_RB_06#BB_1#SW-01#FULL_RES',
+                grouping_id='X100001',
+                spectralspec='X111111',
+                min_freq_hz=230.0e9,
+                max_freq_hz=232.0e9,
+            ),
+        ],
+    )
+    ms_split = _StubMS(
+        'uid___A002_X000000_X001.ms',
+        [
+            _make_spw(
+                16,
+                'X100001#X999999#ALMA_RB_06#BB_1#SW-01#FULL_RES',
+                grouping_id='X100001',
+                spectralspec='X999999',
+                min_freq_hz=230.0e9,
+                max_freq_hz=231.0e9,
+            ),
+            _make_spw(
+                17,
+                'X100001#X888888#ALMA_RB_06#BB_1#SW-01#FULL_RES',
+                grouping_id='X100001',
+                spectralspec='X888888',
+                min_freq_hz=231.0e9,
+                max_freq_hz=232.0e9,
+            ),
+        ],
+    )
+
+    run.add_measurement_set(ms_ref)
+    run.measurement_sets.append(ms_split)
+
+    assert run.virtual2real_spw_ids(0, ms_split) == [16, 17]
+    assert run.virtual2real_spw_ids(99, ms_split) == []
+    assert run.real2virtual_spw_ids(0, ms_ref) == [0]
+    assert run.real2virtual_spw_ids(16, ms_split) == [0]
+
+    # Plain SPW ID expands to both real SPWs; channel selection passes through.
+    assert run.get_real_spwsel(['0'], [ms_split.name]) == ['16,17']
+    assert run.get_real_spwsel(['0:10~50'], [ms_split.name]) == ['16:10~50,17:10~50']
+
+    # Frequency selection clips across boundary and preserves wholly contained sub-ranges.
+    assert run.get_real_spwsel(['0:230.1~230.4GHz;230.8~231.3GHz'], [ms_split.name]) == [
+        '16:230.1~230.4GHz;230.8000000000~231.0000000000GHz,17:231.0000000000~231.3000000000GHz'
+    ]
+
+    # Non-overlapping frequency range returns None.
+    assert run.get_real_spwsel(['0:240.0~241.0GHz'], [ms_split.name]) == [None]

@@ -19,6 +19,16 @@ from . import casa_tools, utils
 LOG = infrastructure.logging.get_logger(__name__)
 
 
+def _resolve_real_spw_ids(observing_run: Any, virt_spw_id: int, ms: Any) -> list[int]:
+    """Resolve all real SPW IDs for ``virt_spw_id`` in ``ms``, falling back to 1-to-1 mocks."""
+    if hasattr(observing_run, 'virtual2real_spw_ids'):
+        ids = observing_run.virtual2real_spw_ids(virt_spw_id, ms)
+        if isinstance(ids, list):
+            return ids
+    real_spw_id = observing_run.virtual2real_spw_id(virt_spw_id, ms)
+    return [real_spw_id] if real_spw_id is not None else []
+
+
 class ContFileHandler:
 
     def __init__(self, filename, warn_nonexist=False):
@@ -241,49 +251,84 @@ class ContFileHandler:
         ms_frame = 'NONE'
         for i in range(len(msnames)):
             msname = msnames[i]
-            science_spw_frames = [s.frame for s in observing_run.get_ms(msname).get_spectral_windows()]
+            ms = observing_run.get_ms(msname)
+            science_spw_frames = [s.frame for s in ms.get_spectral_windows()]
             # All science spws should have the same frame
             if not all(f == science_spw_frames[0] for f in science_spw_frames):
-                raise Exception('Mixture of different spw frame for MS %s: %s' % (msname, str(science_spw_frames)))
+                raise Exception(f'Mixture of different spw frame for MS {msname}: {science_spw_frames}')
             ms_frame = science_spw_frames[0]
-            real_spw_id = observing_run.virtual2real_spw_id(virt_spw_id, observing_run.get_ms(msname))
+            real_spw_ids = _resolve_real_spw_ids(observing_run, virt_spw_id, ms)
             field = int(fields[i])
             ms_frame_chan_selection = []
             ms_frame_freq_selection = []
-            try:
-                if field != -1:
+            if field != -1:
+                for real_spw_id in real_spw_ids:
                     for freq_range in freq_ranges:
-                        if refer == 'LSRK':
-                            result = suTool.advisechansel(msname=msname, fieldid=field, spwselection=str(real_spw_id),
-                                                          freqstart=freq_range[0], freqend=freq_range[1], freqstep=100.,
-                                                          freqframe='LSRK')
-                        else:
-                            result = suTool.advisechansel(msname=msname, fieldid=field, spwselection=str(real_spw_id),
-                                                          freqstart=freq_range[0], freqend=freq_range[1], freqstep=100.,
-                                                          freqframe='SOURCE', ephemtable='TRACKFIELD')
-                        suTool.done()
-                        spw_index = result['spw'].tolist().index(real_spw_id)
-                        start = result['start'][spw_index]
-                        stop = start + result['nchan'][spw_index] - 1
-                        # Optionally skip edge channels
-                        if ctrim_nchan != -1:
-                            start = start if (start >= ctrim) else ctrim
-                            stop = stop if (stop < (ctrim_nchan-ctrim)) else ctrim_nchan-ctrim-1
-                        if stop >= start:
-                            ms_frame_chan_selection.append((start, stop))
-                            result = suTool.advisechansel(msname=msname, fieldid=field,
-                                                          spwselection='%d:%d~%d' % (real_spw_id, start, stop),
-                                                          freqframe=ms_frame, getfreqrange=True)
-                            fLow = float(qaTool.getvalue(qaTool.convert(result['freqstart'], 'GHz'))[0])
-                            fHigh = float(qaTool.getvalue(qaTool.convert(result['freqend'], 'GHz'))[0])
-                            ms_frame_freq_selection.append((fLow, fHigh))
+                        try:
+                            if refer == 'LSRK':
+                                result = suTool.advisechansel(
+                                    msname=msname,
+                                    fieldid=field,
+                                    spwselection=str(real_spw_id),
+                                    freqstart=freq_range[0],
+                                    freqend=freq_range[1],
+                                    freqstep=100.0,
+                                    freqframe='LSRK',
+                                )
+                            else:
+                                result = suTool.advisechansel(
+                                    msname=msname,
+                                    fieldid=field,
+                                    spwselection=str(real_spw_id),
+                                    freqstart=freq_range[0],
+                                    freqend=freq_range[1],
+                                    freqstep=100.0,
+                                    freqframe='SOURCE',
+                                    ephemtable='TRACKFIELD',
+                                )
                             suTool.done()
-            except Exception as e:
-                LOG.info('Cannot calculate %s range for MS %s Field %s SPW %s. Exception: %s' % (ms_frame, msname, field, real_spw_id, e))
+                            spw_list = result['spw'].tolist()
+                            if real_spw_id not in spw_list:
+                                continue
+                            spw_index = spw_list.index(real_spw_id)
+                            start = result['start'][spw_index]
+                            stop = start + result['nchan'][spw_index] - 1
+                            # Optionally skip edge channels
+                            if ctrim_nchan != -1:
+                                start = start if (start >= ctrim) else ctrim
+                                stop = stop if (stop < (ctrim_nchan - ctrim)) else ctrim_nchan - ctrim - 1
+                            if stop >= start:
+                                ms_frame_chan_selection.append((start, stop))
+                                result = suTool.advisechansel(
+                                    msname=msname,
+                                    fieldid=field,
+                                    spwselection=f'{real_spw_id}:{start}~{stop}',
+                                    freqframe=ms_frame,
+                                    getfreqrange=True,
+                                )
+                                fLow = float(qaTool.getvalue(qaTool.convert(result['freqstart'], 'GHz'))[0])
+                                fHigh = float(qaTool.getvalue(qaTool.convert(result['freqend'], 'GHz'))[0])
+                                ms_frame_freq_selection.append((fLow, fHigh))
+                                suTool.done()
+                        except Exception as e:
+                            suTool.done()
+                            LOG.info(
+                                'Cannot calculate %s range for MS %s Field %s SPW %s. Exception: %s',
+                                ms_frame,
+                                msname,
+                                field,
+                                real_spw_id,
+                                e,
+                            )
 
-            ms_frame_chan_selections.append(';'.join('%d~%d' % (item[0], item[1]) for item in ms_frame_chan_selection))
-            ms_frame_freq_selections.append('%s %s' % (';'.join('%.10f~%.10fGHz' %
-                                                              (float(item[0]), float(item[1])) for item in ms_frame_freq_selection), ms_frame))
+            if len(real_spw_ids) > 1 and ms_frame_freq_selection:
+                ms_frame_freq_selection = [tuple(r) for r in utils.merge_ranges(ms_frame_freq_selection)]
+
+            ms_frame_chan_selections.append(';'.join(f'{start}~{stop}' for start, stop in ms_frame_chan_selection))
+            freq_ranges_str = ';'.join(
+                f'{float(low):.10f}~{float(high):.10f}GHz' for low, high in ms_frame_freq_selection
+            )
+            ms_frame_freq_selections.append(f'{freq_ranges_str} {ms_frame}')
 
         return ms_frame_freq_selections, ms_frame_chan_selections, aggregate_frame_bw, ms_frame
 
@@ -338,49 +383,61 @@ def contfile_to_spwsel(vis, context, contfile='cont.dat', use_realspw=True):
         if not fieldid_list:
             continue
 
-        spwstring = ''
+        spwstring_parts: list[str] = []
         for virt_spw_id in contdict['fields'][field]:
             spw_name = context.observing_run.virtual_science_spw_ids[int(virt_spw_id)]
-            crange_list = [crange for crange in contdict['fields'][field]
-                           [virt_spw_id]['ranges'] if crange not in ('NONE', 'ALL', 'ALLCONT')]
+            crange_list = [
+                crange
+                for crange in contdict['fields'][field][virt_spw_id]['ranges']
+                if crange not in ('NONE', 'ALL', 'ALLCONT')
+            ]
+            if not crange_list:
+                continue
             if crange_list[0]['refer'] in ('LSRK', 'SOURCE'):
-                LOG.info("Converting from %s to MS native frame...", crange_list[0]['refer'])
+                LOG.info('Converting from %s to MS native frame...', crange_list[0]['refer'])
                 sname = field
                 field_id = str(fieldid_list[0])
 
                 cranges_spwsel = collections.OrderedDict()
                 cranges_spwsel[sname] = collections.OrderedDict()
-                cranges_spwsel[sname][virt_spw_id], _, _, _ = contfile_handler.get_merged_selection(sname, virt_spw_id, spw_name)
+                cranges_spwsel[sname][virt_spw_id], _, _, _ = contfile_handler.get_merged_selection(
+                    sname, virt_spw_id, spw_name
+                )
 
                 freq_ranges, _, _, ms_frame = contfile_handler.to_ms_frame(
-                    cranges_spwsel[sname][virt_spw_id], [vis], [field_id], int(virt_spw_id),
-                    context.observing_run, spw_name)
-                freq_ranges_list = freq_ranges[0].split(';')
-                spwstring = spwstring + virt_spw_id + ':'
-                for freqrange in freq_ranges_list:
-                    spwstring = spwstring + freqrange.replace(' %s' % (ms_frame), '') + ';'
-                spwstring = spwstring[:-1]
-                spwstring = spwstring + ','
+                    cranges_spwsel[sname][virt_spw_id],
+                    [vis],
+                    [field_id],
+                    int(virt_spw_id),
+                    context.observing_run,
+                    spw_name,
+                )
+                freq_range_str = freq_ranges[0].replace(f' {ms_frame}', '').strip()
+                if freq_range_str:
+                    spwstring_parts.append(f'{virt_spw_id}:{freq_range_str}')
 
             if crange_list[0]['refer'] == 'TOPO':
-                LOG.info("Using TOPO frequency specified in {!s}".format(contfile))
+                LOG.info('Using TOPO frequency specified in %s', contfile)
                 ms_frame = 'TOPO'
-                spwstring = spwstring + virt_spw_id + ':'
-                for freqrange in crange_list:
-                    spwstring = spwstring + str(freqrange['range'][0]) + '~' + str(freqrange['range'][1]) + 'GHz;'
-                spwstring = spwstring[:-1]
-                spwstring = spwstring + ','
+                topo_ranges = ';'.join(f"{crange['range'][0]}~{crange['range'][1]}GHz" for crange in crange_list)
+                if topo_ranges:
+                    spwstring_parts.append(f'{virt_spw_id}:{topo_ranges}')
 
-        # remove appending semicolon
-        spwstring = spwstring[:-1]
+        spwstring = ','.join(spwstring_parts)
+        if not spwstring:
+            continue
 
         if use_realspw:
-            spwstring = context.observing_run.get_real_spwsel([spwstring], [vis])
-        fielddict[field] = spwstring[0]
+            resolved = context.observing_run.get_real_spwsel([spwstring], [vis])[0]
+            if not resolved:
+                continue
+            fielddict[field] = resolved
+        else:
+            fielddict[field] = spwstring
 
-    LOG.info("Using frequencies in %s reference frame:" % (ms_frame))
+    LOG.info('Using frequencies in %s reference frame:', ms_frame)
     for field, spwsel in fielddict.items():
-        LOG.info("    Field: {!s}   SPW: {!s}".format(field, spwsel))
+        LOG.info('    Field: %s   SPW: %s', field, spwsel)
 
     return fielddict
 

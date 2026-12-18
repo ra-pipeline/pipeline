@@ -5,13 +5,15 @@ import collections
 import itertools
 import operator
 import os
+import re
 from typing import TYPE_CHECKING
 
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.utils as utils
 
+from . import measures
 from .datatype import TYPE_PRIORITY_ORDER
-from .spectralwindow import find_matching_spws, match_spw_basename
+from .spectralwindow import find_matching_spws, match_spw, match_spw_basename
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -20,6 +22,73 @@ if TYPE_CHECKING:
     from pipeline.domain import DataType, MeasurementSet, SpectralWindow
 
 LOG = infrastructure.get_logger(__name__)
+
+
+_FREQ_UNIT_HZ: dict[str, float] = {
+    'hz': 1.0,
+    'khz': 1.0e3,
+    'mhz': 1.0e6,
+    'ghz': 1.0e9,
+    'thz': 1.0e12,
+}
+_FREQ_RANGE_RE = re.compile(
+    r'^\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([a-zA-Z]*)\s*~\s*'
+    r'([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([a-zA-Z]+)\s*$'
+)
+
+
+def _clip_selection_to_spw(selection: str, spw: SpectralWindow) -> str | None:
+    """Clip a CASA ``;``-separated frequency selection to ``spw``'s physical coverage.
+
+    Non-frequency selections (e.g. channel index ranges) or unparseable tokens are
+    returned unchanged. Returns None only when all sub-ranges are frequency ranges
+    and none overlap ``spw``.
+    """
+    if not hasattr(spw, 'min_frequency') or not hasattr(spw, 'max_frequency'):
+        return selection
+
+    sub_tokens = [tok for tok in selection.split(';') if tok.strip()]
+    if not sub_tokens:
+        return selection
+
+    parsed: list[tuple[str, float, float, str, float]] = []
+    for tok in sub_tokens:
+        match = _FREQ_RANGE_RE.match(tok)
+        if not match:
+            return selection
+        lo_str, unit1, hi_str, unit2 = match.groups()
+        unit_key = unit2.lower()
+        if unit_key not in _FREQ_UNIT_HZ:
+            return selection
+        scale2 = _FREQ_UNIT_HZ[unit_key]
+        if unit1:
+            unit1_key = unit1.lower()
+            if unit1_key not in _FREQ_UNIT_HZ:
+                return selection
+            scale1 = _FREQ_UNIT_HZ[unit1_key]
+        else:
+            scale1 = scale2
+        lo_hz = float(lo_str) * scale1
+        hi_hz = float(hi_str) * scale2
+        if lo_hz > hi_hz:
+            lo_hz, hi_hz = hi_hz, lo_hz
+        parsed.append((tok.strip(), lo_hz, hi_hz, unit2, scale2))
+
+    spw_min_hz = float(spw.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
+    spw_max_hz = float(spw.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
+
+    kept: list[str] = []
+    for orig_tok, lo_hz, hi_hz, unit_out, scale_out in parsed:
+        clipped_lo = max(lo_hz, spw_min_hz)
+        clipped_hi = min(hi_hz, spw_max_hz)
+        if clipped_lo >= clipped_hi:
+            continue
+        if lo_hz >= spw_min_hz and hi_hz <= spw_max_hz:
+            kept.append(orig_tok)
+        else:
+            kept.append(f'{clipped_lo / scale_out:.10f}~{clipped_hi / scale_out:.10f}{unit_out}')
+
+    return ';'.join(kept) if kept else None
 
 
 def sort_measurement_set(ms: MeasurementSet) -> tuple[int, datetime]:
@@ -326,19 +395,18 @@ class ObservingRun(object):
                     return spw
         return None
 
-    def get_real_spw_id_by_name(self, spw_name: str | None, target_ms: MeasurementSet) -> int | None:
-        """Translate a (science) spw name to the real spw ID for a given MS.
+    def get_real_spw_ids_by_name(self, spw_name: str | None, target_ms: MeasurementSet) -> list[int]:
+        """Translate a (science) spw name to all matching real spw IDs for a given MS.
 
         Args:
-            spw_name: The spectral window name to convert to ID.
-            target_ms: The MS for which to map name to real spectral window ID.
+            spw_name: The spectral window name to convert to IDs.
+            target_ms: The MS for which to map name to real spectral window IDs.
 
         Returns:
-            Real spectral window ID for given spectral window name in given MS,
-            or None if name was not found in the given MS.
+            List of matching real spectral window IDs in ``target_ms``.
         """
         if spw_name is None:
-            return None
+            return []
 
         target_spws = target_ms.get_spectral_windows(science_windows_only=True)
         source_spw = self._get_science_spw_by_name(spw_name)
@@ -350,18 +418,28 @@ class ObservingRun(object):
                 for spw in target_spws
                 if len(spw.name) >= 5 and len(spw_name) >= 5 and match_spw_basename(spw.name, spw_name)
             ]
+        return [spw.id for spw in matches]
 
-        spw_id = None
-        for spw in matches:
-            if spw_id is not None:
-                eb_name = os.path.basename(target_ms.name).replace('.ms', '')
-                msg = (
-                    f'Found more than one match for SPW name "{spw_name}" in '
-                    f'MS "{eb_name}". Virtual SPW ID mapping might be incorrect.'
-                )
-                LOG.warning(msg)
-            spw_id = spw.id
-        return spw_id
+    def get_real_spw_id_by_name(self, spw_name: str | None, target_ms: MeasurementSet) -> int | None:
+        """Translate a (science) spw name to the real spw ID for a given MS.
+
+        Args:
+            spw_name: The spectral window name to convert to ID.
+            target_ms: The MS for which to map name to real spectral window ID.
+
+        Returns:
+            Real spectral window ID for given spectral window name in given MS,
+            or None if name was not found in the given MS.
+        """
+        matched_ids = self.get_real_spw_ids_by_name(spw_name, target_ms)
+        if len(matched_ids) > 1:
+            eb_name = os.path.basename(target_ms.name).replace('.ms', '')
+            LOG.warning(
+                'Found more than one match for SPW name "%s" in MS "%s". Virtual SPW ID mapping might be incorrect.',
+                spw_name,
+                eb_name,
+            )
+        return matched_ids[-1] if matched_ids else None
 
     def get_virtual_spw_id_by_name(self, spw_name: str) -> int | None:
         """Translate a (science) spw name to the virtual spw ID for this pipeline run.
@@ -374,6 +452,24 @@ class ObservingRun(object):
             spw was found with given name.
         """
         return self.virtual_science_spw_names.get(spw_name, None)
+
+    def virtual2real_spw_ids(self, spw_id: int | str, target_ms: MeasurementSet) -> list[int]:
+        """Translate a virtual (science) spw ID to all matching real spw IDs for a given MS.
+
+        Args:
+            spw_id: The virtual spectral window ID (as integer or string) to convert.
+            target_ms: The MS for which to map virtual spw ID to real spw IDs.
+
+        Returns:
+            List of real spectral window IDs matching the given virtual spectral ID
+            in ``target_ms``. Returns an empty list if the virtual SPW ID does not
+            exist or has no match in ``target_ms``.
+        """
+        spw_name = self.virtual_science_spw_ids.get(int(spw_id), None)
+        if spw_name:
+            return self.get_real_spw_ids_by_name(spw_name, target_ms)
+        LOG.warning('Virtual SPW ID %s not found in the virtual SPW mapping table.', spw_id)
+        return []
 
     def virtual2real_spw_id(self, spw_id: int | str, target_ms: MeasurementSet) -> int | None:
         """Translate a virtual (science) spw ID to the real one for a given MS.
@@ -393,6 +489,28 @@ class ObservingRun(object):
         else:
             LOG.warning('Virtual SPW ID %s not found in the virtual SPW mapping table.', spw_id)
             return None
+
+    def real2virtual_spw_ids(self, spw_id: int | str, target_ms: MeasurementSet) -> list[int]:
+        """Translate a real (science) spw ID of a given MS to matching virtual spw IDs.
+
+        Args:
+            spw_id: The real spectral window ID (as integer or string) to convert.
+            target_ms: The MS for which to map its real spw ID to virtual spw IDs.
+
+        Returns:
+            List of matching virtual spectral window IDs in the observing run.
+        """
+        spw_obj = target_ms.get_spectral_window(int(spw_id))
+        direct = self.get_virtual_spw_id_by_name(spw_obj.name)
+        if direct is not None:
+            return [direct]
+
+        matched_vids: list[int] = []
+        for vid, rep_name in self.virtual_science_spw_ids.items():
+            rep_spw = self._get_science_spw_by_name(rep_name)
+            if rep_spw is not None and match_spw(spw_obj, rep_spw):
+                matched_vids.append(vid)
+        return matched_vids
 
     def real2virtual_spw_id(self, spw_id: int | str, target_ms: MeasurementSet) -> int | None:
         """Translate a real (science) spw ID of a given MS to the virtual one for this pipeline run.
@@ -439,33 +557,46 @@ class ObservingRun(object):
             return None
 
     def get_real_spwsel(self, spwsel: list[str], vis: list[str]) -> list[str | None]:
-        """Translate a virtual (science) spw selection to the real one for a given MS.
+        """Translate virtual (science) spw selections to real ones for each MS.
+
+        Supports N-to-1 mappings where a virtual SPW expands to multiple real
+        SPW IDs in ``ms``, clipping any frequency selections to each real
+        SPW's physical frequency coverage.
 
         Args:
-            spwsel: The list of spw selections to convert.
-            vis: The list of MS names for which to convert the virtual spw selection to a real spw selection.
+            spwsel: List of virtual spw selection strings to convert.
+            vis: List of MS names corresponding positionally to ``spwsel``.
 
         Returns:
-            List of real spw selections for given virtual spw selections and MS names. Returns None for 
-            entries where no valid real spw mappings are found.
+            List of real spw selections for each MS, or None for entries where
+            no valid real spw mappings or overlapping frequency ranges exist.
         """
         real_spwsel: list[str | None] = []
 
         for spwsel_item, ms_name in zip(spwsel, vis):
+            ms = self.get_ms(ms_name)
             real_spwsel_items: list[str] = []
 
-            for spw_item in spwsel_item.split(','):
+            for raw_item in spwsel_item.split(','):
+                spw_item = raw_item.strip()
+                if not spw_item:
+                    continue
                 if ':' not in spw_item:
-                    # Handle simple spw ID without channel selection
-                    real_spw_id = self.virtual2real_spw_id(int(spw_item), self.get_ms(ms_name))
-                    if real_spw_id is not None:
+                    for real_spw_id in self.virtual2real_spw_ids(int(spw_item), ms):
                         real_spwsel_items.append(str(real_spw_id))
                 else:
-                    # Handle spw ID with channel selection (format: spw:channels)
                     virtual_spw_id, selection = spw_item.split(':', 1)
-                    real_spw_id = self.virtual2real_spw_id(int(virtual_spw_id), self.get_ms(ms_name))
-                    if real_spw_id is not None:
-                        real_spwsel_items.append(f'{real_spw_id}:{selection}')
+                    for real_spw_id in self.virtual2real_spw_ids(int(virtual_spw_id), ms):
+                        clipped: str | None = selection
+                        if hasattr(ms, 'get_spectral_window'):
+                            try:
+                                spw_obj = ms.get_spectral_window(real_spw_id)
+                            except KeyError:
+                                spw_obj = None
+                            if spw_obj is not None:
+                                clipped = _clip_selection_to_spw(selection, spw_obj)
+                        if clipped:
+                            real_spwsel_items.append(f'{real_spw_id}:{clipped}')
 
             # Add comma-separated real spw selection or None if no valid mappings found
             real_spwsel.append(','.join(real_spwsel_items) if real_spwsel_items else None)
