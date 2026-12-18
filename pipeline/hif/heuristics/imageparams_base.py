@@ -2282,14 +2282,16 @@ class ImageParamsHeuristics:
                                 raise Exception('Got manual request to recalculate sensitivities.')
                             if local_known_sensitivities['robust'] != robust:
                                 old_robust = local_known_sensitivities['robust']
+                                old_robust_str = 'None' if old_robust is None else f'{old_robust:.1f}'
+                                new_robust_str = 'None' if robust is None else f'{robust:.1f}'
                                 LOG.info(
-                                    'robust value changed (old: %.1f, new: %.1f). Re-calculating sensitivities.',
-                                    old_robust,
-                                    robust,
+                                    'robust value changed (old: %s, new: %s). Re-calculating sensitivities.',
+                                    old_robust_str,
+                                    new_robust_str,
                                 )
                                 local_known_sensitivities = {}
                                 raise Exception(
-                                    f'robust value changed (old: {old_robust:.1f}, new: {robust:.1f}). '
+                                    f'robust value changed (old: {old_robust_str}, new: {new_robust_str}). '
                                     'Re-calculating sensitivities.'
                                 )
                             if local_known_sensitivities['uvtaper'] != uvtaper:

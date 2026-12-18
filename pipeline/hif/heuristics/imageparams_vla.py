@@ -595,7 +595,9 @@ class ImageParamsHeuristicsVLA(ImageParamsHeuristics):
         imagename = namer.get_filename()
         return imagename
 
-    def get_sensitivity(self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper):
+    def get_sensitivity(
+        self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper, real_spwid=None
+    ):
         """Correct the VLA theoretical sensitivity for the Hanning smoothed SPW.
 
         PIPE-2131: Hanning smoothing introduces noise correlation between adjacent visibility channels,
@@ -614,16 +616,21 @@ class ImageParamsHeuristicsVLA(ImageParamsHeuristics):
             weighting (str): Weighting scheme.
             robust (float): Robust parameter for weighting.
             uvtaper (str): UV taper.
+            real_spwid (int | None): Optional real SPW ID in ``ms_do`` for N-to-1 SPW resolution.
 
         Returns:
             tuple: Corrected sensitivity values.
         """
-        ret = super().get_sensitivity(ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper)
+        ret = super().get_sensitivity(
+            ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper,
+            real_spwid=real_spwid,
+        )
         ret = list(ret)
 
         # PIPE-2311: scale continuum theoretical noise for hanning-smoothed spws.
         if specmode in ('mfs', 'cont'):
-            real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
+            if real_spwid is None:
+                real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
             with casa_tools.TableReader(ms_do.name + '/SPECTRAL_WINDOW') as table:
                 if 'OFFLINE_HANNING_SMOOTH' in table.colnames():
                     is_smoothed = table.getcol('OFFLINE_HANNING_SMOOTH')[real_spwid]

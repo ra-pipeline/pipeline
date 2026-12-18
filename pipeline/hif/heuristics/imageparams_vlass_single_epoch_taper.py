@@ -102,7 +102,9 @@ class ImageParamsHeuristicsVlassSeTaper(ImageParamsHeuristics):
         """Tclean conjbeams parameter heuristics."""
         return False
 
-    def get_sensitivity(self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper):
+    def get_sensitivity(
+        self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper, real_spwid=None
+    ):
         return 0.0, None, None, None
 
     def find_fields(self, distance='0deg', phase_center=None, matchregex=''):
