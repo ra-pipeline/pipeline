@@ -74,37 +74,14 @@ def _get_measurement_from_quantities(ms, spw, row_frequencies, row_iquvs):
 
 def _read_fluxes_via_pyasdm(ms):
     """Read fluxes from the Source table using pyasdm."""
-    try:
-        import pyasdm
-    except ImportError:
-        return None
-
-    candidate_dirs = [ms.name]
-    if hasattr(ms, 'origin_ms') and ms.origin_ms and ms.origin_ms != ms.name:
-        candidate_dirs.append(ms.origin_ms)
-
-    source_dir = None
-    for d in candidate_dirs:
-        if os.path.exists(os.path.join(d, 'Source.xml')) or os.path.exists(os.path.join(d, 'Source.bin')):
-            source_dir = d
+    source_table = None
+    for d in infrastructure.utils.get_candidate_ms_dirs(ms):
+        source_table = infrastructure.utils.load_asdm_table(d, 'Source')
+        if source_table is not None:
             break
 
-    if source_dir is None:
+    if source_table is None:
         return None
-
-    asdm = pyasdm.ASDM()
-    source_table = asdm.getSource()
-    try:
-        source_table.setFromFile(source_dir)
-    except Exception:
-        xml_path = os.path.join(source_dir, 'Source.xml')
-        if not os.path.exists(xml_path):
-            return None
-        try:
-            with open(xml_path, 'r', encoding='utf-8') as f:
-                source_table.fromXML(f.read())
-        except Exception:
-            return None
 
     result = collections.defaultdict(list)
     all_ms_spw_ids = {spw.id for spw in ms.spectral_windows}
@@ -150,9 +127,15 @@ def read_fluxes_nodb(ms):
 
     result = collections.defaultdict(list)
 
-    source_table = os.path.join(ms.name, 'Source.xml')
-    if not os.path.exists(source_table):
-        LOG.info('No Source XML found at {}. No flux import performed. '.format(source_table))
+    source_table = None
+    for d in infrastructure.utils.get_candidate_ms_dirs(ms):
+        candidate = os.path.join(d, 'Source.xml')
+        if os.path.exists(candidate):
+            source_table = candidate
+            break
+
+    if source_table is None:
+        LOG.info('No Source XML found for %s. No flux import performed.', ms.basename)
         return result
 
     source_element = ElementTree.parse(source_table)

@@ -1,7 +1,6 @@
 import collections.abc
 import operator
 import os
-import shutil
 
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.basetask as basetask
@@ -337,9 +336,7 @@ class SerialMstransform(basetask.StandardTaskTemplate):
             LOG.debug('Setting session to %s for %s', self.inputs.ms.session, ms.basename)
             ms.session = self.inputs.ms.session
             LOG.debug('Setting data_column and origin_ms.')
-            ms.origin_ms = self.inputs.ms.origin_ms
-            if hasattr(self.inputs.ms, 'asdm_spw_mapping') and self.inputs.ms.asdm_spw_mapping is not None:
-                ms.asdm_spw_mapping = dict(self.inputs.ms.asdm_spw_mapping)
+            infrastructure.utils.propagate_ms_asdm_metadata(ms, self.inputs.ms)
             ms.set_data_column(result.output_data_type, 'DATA')
 
         result.mses.extend(observing_run.measurement_sets)
@@ -348,13 +345,13 @@ class SerialMstransform(basetask.StandardTaskTemplate):
 
     @staticmethod
     def _copy_xml_files(vis, outputvis):
-        for xml_filename in ['SpectralWindow.xml', 'DataDescription.xml']:
-            vis_source = os.path.join(vis, xml_filename)
-            outputvis_targets_contline = os.path.join(outputvis, xml_filename)
-            if os.path.exists(vis_source) and os.path.exists(outputvis):
-                LOG.info('Copying %s from original MS to transformed MS', xml_filename)
-                LOG.trace('Copying %s: %s to %s', xml_filename, vis_source, outputvis_targets_contline)
-                shutil.copyfile(vis_source, outputvis_targets_contline)
+        infrastructure.utils.copy_asdm_table_files(
+            vis,
+            outputvis,
+            ('SpectralWindow', 'DataDescription'),
+            source_label='original MS',
+            target_label='transformed MS',
+        )
 
     @staticmethod
     def _update_history(vis, outputvis):

@@ -130,51 +130,33 @@ def _has_zero_endtime_online_flags(ms) -> bool:
     PIPE-2576: Part-5: endtime = 0 in flag table indicates online flags with unclosed time range.
     PIPE-3268: Modernize Flag table parsing via pyasdm with origin_ms and binary table support.
     """
-    candidate_dirs = [ms.name]
-    if hasattr(ms, 'origin_ms') and ms.origin_ms and ms.origin_ms != ms.name:
-        candidate_dirs.append(ms.origin_ms)
-
-    for d in candidate_dirs:
+    for d in utils.get_candidate_ms_dirs(ms):
         if not os.path.isdir(d):
             continue
 
-        xml_path = os.path.join(d, 'Flag.xml')
-        bin_path = os.path.join(d, 'Flag.bin')
-        if not (os.path.exists(xml_path) or os.path.exists(bin_path)):
-            continue
-
-        try:
-            import pyasdm
-
-            asdm = pyasdm.ASDM()
-            flag_table = asdm.getFlag()
-            try:
-                flag_table.setFromFile(d)
-                for row in flag_table.get():
-                    if row.getEndTime().get() == 0:
-                        return True
-                return False
-            except Exception:
-                if os.path.exists(xml_path):
-                    with open(xml_path, 'r', encoding='utf-8') as f:
-                        flag_table.fromXML(f.read())
-                    for row in flag_table.get():
-                        if row.getEndTime().get() == 0:
-                            return True
-                    return False
-        except Exception:
-            pass
+        flag_table = utils.load_asdm_table(d, 'Flag')
+        if flag_table is not None:
+            return any(row.getEndTime().get() == 0 for row in flag_table.get())
 
         # Fallback to ElementTree for partial/non-compliant XML
+        xml_path = os.path.join(d, 'Flag.xml')
         if os.path.exists(xml_path):
             try:
                 tree = ElementTree.parse(xml_path)
-                for flagset in tree.findall('row'):
-                    endtime = flagset.findtext('endTime')
-                    if endtime is not None and int(endtime) == 0:
+            except (OSError, ElementTree.ParseError) as exc:
+                LOG.debug('Could not parse Flag XML at %s: %s', xml_path, exc)
+                continue
+
+            for flagset in tree.findall('row'):
+                endtime = flagset.findtext('endTime')
+                if endtime is None:
+                    continue
+                try:
+                    if int(endtime) == 0:
                         return True
-            except Exception:
-                pass
+                except ValueError:
+                    continue
+            return False
 
     return False
 

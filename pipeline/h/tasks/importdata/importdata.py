@@ -542,13 +542,13 @@ class ImportData(basetask.StandardTaskTemplate):
             LOG.warning(f"Caught importasdm exception: {ee}")
 
         # Copy across extra files from ASDM to MS.
-        for xml_filename in ['Source.xml', 'SpectralWindow.xml', 'DataDescription.xml']:
-            asdm_source = os.path.join(asdm, xml_filename)
-            if os.path.exists(asdm_source):
-                vis_source = os.path.join(vis, xml_filename)
-                LOG.info(f'Copying {xml_filename} from ASDM to measurement set')
-                LOG.trace(f'Copying {xml_filename}: {asdm_source} to {vis_source}')
-                shutil.copyfile(asdm_source, vis_source)
+        utils.copy_asdm_table_files(
+            asdm,
+            vis,
+            ('Source', 'SpectralWindow', 'DataDescription'),
+            source_label='ASDM',
+            target_label='measurement set',
+        )
 
     def _make_template_flagfile(self, outfile: str, titlestr: str) -> None:
         # Create a new file if overwrite is true and the file

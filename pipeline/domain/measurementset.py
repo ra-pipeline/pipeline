@@ -54,6 +54,8 @@ class MeasurementSet:
             MS (None if not ALMA).
         antenna_array: Antenna array information.
         array_name: Name of array configuration.
+        asdm_spw_mapping: Cached dictionary mapping ASDM spectral window IDs
+            to MS spectral window IDs.
         correlator_name: The name of the correlator, populated from the
             PROCESSOR table. Example values: ALMA_ACA, ALMA_BASELINE.
         data_column: A dictionary to store data type (key) and corresponding
@@ -138,6 +140,7 @@ class MeasurementSet:
         self.acs_software_version: str | None = None  # PIPE-132
         self.antenna_array: AntennaArray | None = None
         self.array_name: str = ''
+        self.asdm_spw_mapping: dict[int, int] | None = None
         self.correlator_name: str | None = None
         self.data_column: dict = {}  # PIPE-1062
         self.data_descriptions: RetrieveByIndexContainer | list = []

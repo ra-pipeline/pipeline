@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest import mock
 
+import pyasdm
+
 from pipeline.domain import measures
 from pipeline.h.tasks.importdata import fluxes
 
@@ -116,6 +118,79 @@ def test_read_fluxes_origin_ms_fallback(tmp_path):
     (origin_dir / 'SpectralWindow.xml').write_text(SYNTHETIC_SPECTRAL_WINDOW_XML)
     (origin_dir / 'DataDescription.xml').write_text(SYNTHETIC_DATA_DESCRIPTION_XML)
     (origin_dir / 'Source.xml').write_text(SYNTHETIC_SOURCE_XML)
+
+    child_dir = tmp_path / 'child.ms'
+    child_dir.mkdir()
+
+    ms = _create_mock_ms(str(child_dir))
+    ms.origin_ms = str(origin_dir)
+
+    results = fluxes.read_fluxes_nodb(ms)
+    assert 'CAL_FLUX_TEST' in results
+    assert len(results['CAL_FLUX_TEST']) == 1
+
+
+def _write_source_bin_list_to_bin(angular_rate_list, eos):
+    """Work around pyasdm 0.0.7 AngularRate.listToBin NameError (`angleList` typo) when writing fixtures."""
+    from pyasdm.types import AngularRate
+
+    list_dims = pyasdm.utils.getListDims(angular_rate_list)
+    ndims = len(list_dims)
+    if ndims == 1:
+        AngularRate.listTo1DBin(angular_rate_list, eos)
+    elif ndims == 2:
+        AngularRate.listTo2DBin(angular_rate_list, eos)
+    elif ndims == 3:
+        AngularRate.listTo3DBin(angular_rate_list, eos)
+    else:
+        raise ValueError(f'Unsupported dimensions for AngularRate list: {ndims}')
+
+
+def test_read_fluxes_via_pyasdm_bin(tmp_path):
+    """Test reading source fluxes from binary MIME Source.bin table."""
+    from pyasdm.types import AngularRate
+
+    asdm = pyasdm.ASDM()
+    # pyasdm 0.0.7 has a typo (`angleList` instead of `angularRateList`) in AngularRate.listToBin
+    # (fixed upstream on main in commit 1f50585, not yet in 0.0.7/0.0.8 releases). Patch only while
+    # serializing the synthetic Source.bin fixture; the read path uses unmodified pyasdm.
+    with mock.patch.object(AngularRate, 'listToBin', staticmethod(_write_source_bin_list_to_bin)):
+        for table, xml in (
+            (asdm.getSpectralWindow(), SYNTHETIC_SPECTRAL_WINDOW_XML),
+            (asdm.getDataDescription(), SYNTHETIC_DATA_DESCRIPTION_XML),
+            (asdm.getSource(), SYNTHETIC_SOURCE_XML),
+        ):
+            table.fromXML(xml)
+            table._fileAsBin = True
+            table.toFile(str(tmp_path))
+
+    (tmp_path / 'Source.xml').unlink()
+    ms = _create_mock_ms(str(tmp_path))
+
+    results = fluxes.read_fluxes_nodb(ms)
+    assert 'CAL_FLUX_TEST' in results
+    assert len(results['CAL_FLUX_TEST']) == 1
+
+
+def test_read_fluxes_elementtree_origin_ms_fallback(tmp_path):
+    """Test legacy ElementTree fallback also resolves Source.xml from origin_ms."""
+    origin_dir = tmp_path / 'origin.ms'
+    origin_dir.mkdir()
+    (origin_dir / 'SpectralWindow.xml').write_text(SYNTHETIC_SPECTRAL_WINDOW_XML)
+    (origin_dir / 'DataDescription.xml').write_text(SYNTHETIC_DATA_DESCRIPTION_XML)
+    # Partial Source.xml lacking <Entity>/<ContainerEntity> triggers ElementTree fallback
+    (origin_dir / 'Source.xml').write_text(
+        """\
+<SourceTable>
+  <row>
+    <sourceId>0</sourceId>
+    <frequency>1 2 9.99e10 1.001e11</frequency>
+    <flux>2 2 4 4.5 0.0 0.0 0.0 4.6 0.0 0.0 0.0</flux>
+    <spectralWindowId>SpectralWindow_0</spectralWindowId>
+  </row>
+</SourceTable>
+"""
+    )
 
     child_dir = tmp_path / 'child.ms'
     child_dir.mkdir()

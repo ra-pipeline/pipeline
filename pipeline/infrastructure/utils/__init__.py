@@ -31,6 +31,7 @@ from importlib import import_module
 # generic utility functions first to prevent potential circular imports
 from .utils import *
 
+from .asdm import *
 from .caltable_tools import *
 from .casa_data import *
 from .casa_types import *
@@ -50,6 +51,7 @@ from .conf import *
 
 # IMPORTANT! If you import from a new submodule, please add it to the list below
 _all_modules = [
+    'asdm',
     'caltable_tools',
     'casa_data',
     'casa_types',

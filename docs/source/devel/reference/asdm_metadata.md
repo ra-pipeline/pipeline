@@ -8,8 +8,8 @@ The Pipeline relies on ASDM metadata for several operations during calibration a
 mapping ASDM Spectral Window IDs to MeasurementSet SpW IDs, reading calibrator flux densities,
 evaluating scan intents for single-dish heuristics, and checking online flags.
 
-Historically, this metadata was extracted using ad-hoc XML string parsing (`xml.etree.cElementTree`)
-or `xml.dom.minidom`. Starting with {jira}`PIPE-3268`, the pipeline uses [`pyasdm`](https://github.com/casangi/pyasdm)
+Historically, this metadata was extracted using ad-hoc XML string parsing (`xml.etree.ElementTree`)
+or `xml.dom.minidom`. Starting with {jira}`PIPE-3268`, the pipeline uses `pyasdm`
 to access ASDM tables directly through its Python API.
 
 ---
@@ -26,8 +26,7 @@ flowchart TD
     ASDM --> QA["hifv_scores<br/>(Flag)"]
 
     TR --> MS["ms.asdm_spw_mapping<br/>(Cached on MS)"]
-    MS -.-> MT["hif_mstransform"]
-    MS -.-> UV["hif_uvcontsub"]
+    MS -.-> MT["Child MS tasks<br/>(mstransform, uvcontsub,<br/>mssplit, transformimagedata)"]
 ```
 
 ### 1. ASDM to MS SpW ID Mapping (`pipeline.infrastructure.tablereader`)
@@ -35,43 +34,50 @@ CASA's `importasdm` does not always preserve ASDM Spectral Window ordering when 
 The pipeline therefore builds a mapping from ASDM `SpectralWindowId` to MS SpW ID by cross-referencing
 the `SpectralWindow` and `DataDescription` tables:
 
-* `SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms)` reads the tables and computes the lookup dictionary.
-* Both `.xml` and binary `.bin` table files are checked in `candidate_dirs` (`ms.name` and fallback `ms.origin_ms`).
-* If `pyasdm` fails (for example, on partial XML test snippets lacking `<ContainerEntity>`), the code falls back
-  to `xml.etree.ElementTree`.
-* The computed dictionary is cached directly on the `ms` domain object as `ms.asdm_spw_mapping`.
+* `SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms)` reads the tables via `pipeline.infrastructure.utils.asdm.load_asdm_table`
+  and computes the lookup dictionary.
+* Both `.xml` and binary `.bin` table files are checked in `get_candidate_ms_dirs(ms)` (`ms.name` and fallback `ms.origin_ms`).
+* If `pyasdm` fails on an `.xml` file (for example, on partial XML test snippets lacking `<Entity>` or
+  `<ContainerEntity>`), `parse_spectral_window_ids_from_xml` falls back to `xml.etree.ElementTree`
+  (`.bin` files skip the XML fallback and return `[]`).
+* Non-empty computed dictionaries are cached directly on the `ms` domain object as `ms.asdm_spw_mapping`
+  (empty `{}` results are not cached so that later `ms.origin_ms` assignment can still resolve the mapping).
 
-### 2. SpW Mapping Propagation (`mstransform` and `uvcontsub`)
-Derived MeasurementSets created by `mstransform` or `uvcontsub` often do not carry along local copies of
-ASDM tables in their directory.
+### 2. SpW Mapping and Table Propagation (`importdata`, `mstransform`, `uvcontsub`, `selfcal`, `mssplit`)
+Derived MeasurementSets created by splitting or continuum subtraction may not carry local copies of
+ASDM tables in their directory, or may only inherit a subset of metadata files:
 
-To prevent tasks from failing or trying to re-read missing disk tables, `mstransform.analyse()` and
-`uvcontsub.analyse()` pass `ms.origin_ms` and the pre-computed `ms.asdm_spw_mapping` forward to newly
-registered child MS instances. Subsequent SpW lookups on derived MSes hit memory directly (~0.1 µs).
+* `copy_asdm_table_files` copies both `.xml` and `.bin` companion files during `h_importdata` and
+  `hifv_importdata` (`Source`, `SpectralWindow`, `DataDescription`), and during `hif_mstransform`,
+  `hifv_mstransform`, `hif_uvcontsub`, and `hif_selfcal` (`SpectralWindow`, `DataDescription`).
+* `propagate_ms_asdm_metadata` forwards `ms.origin_ms` and any non-empty cached `ms.asdm_spw_mapping`
+  to child MS instances in `h_mssplit`, `hif_mstransform`, `hifv_mstransform`, `hif_uvcontsub`, and
+  `hif_transformimagedata`.
 
 ### 3. Calibrator Flux Density Ingestion (`pipeline.h.tasks.importdata.fluxes`)
 `read_fluxes_nodb(ms)` extracts flux densities from `Source.xml` / `Source.bin`:
 
-* Uses `pyasdm.SourceTable` to access typed `row.getFrequency()` and `row.getFlux()` getters.
+* Uses `load_asdm_table(d, 'Source')` (`pyasdm.SourceTable`) to access typed `row.getFrequency()` and `row.getFlux()` getters.
 * Converts frequency values into `measures.Frequency` (Hz) and Stokes flux values into `measures.FluxDensity` (Jy)
   tuples directly using `.get()`, eliminating manual string whitespace splitting and 1D-to-2D index offset arithmetic.
-* Falls back to the legacy string parser if `pyasdm` cannot parse the table.
+* Falls back to the `ElementTree` string parser (also checking `ms.origin_ms`) if `pyasdm` cannot parse the table.
 
 ### 4. Single-Dish Scan Intent Heuristics (`pipeline.hsd.heuristics.sdcaltype`)
-`AsdmCalibrationTypeHeuristics` inspects scan intents in `Scan.xml` to classify observing modes
-(e.g., raster vs. point-and-shoot):
+`AsdmCalibrationTypeHeuristics` inspects scan intents in `Scan.xml` / `Scan.bin` to determine whether the
+ASDM contains target observations (`'ps'` if any row includes `OBSERVE_TARGET`, otherwise `'none'`):
 
-* Uses `pyasdm.ScanTable` to iterate over scans and check `row.getScanIntent()`.
-* Replaced `xml.dom.minidom.parse()`, which previously built a full DOM tree in memory and had a known
-  history of leaking memory on large execution blocks with tens of thousands of scans.
+* Uses `load_asdm_table(filename, 'Scan')` (`pyasdm.ScanTable`) to iterate over all scan rows and check
+  `row.getScanIntent()` instead of inspecting only the first scan's `scanIntent` element.
+* Replaces direct `xml.dom.minidom.parse()` usage in pipeline code with `pyasdm` table parsing (with an
+  `xml.etree.ElementTree` fallback for incomplete XML fragments).
 
 ### 5. Online Flag Validation (`pipeline.qa.hifv_scores`)
 `_has_zero_endtime_online_flags(ms)` inspects `Flag.xml` / `Flag.bin` to check for unclosed or corrupted
 intervals in VLA online flags:
 
-* Uses `pyasdm.FlagTable` and evaluates `row.getEndTime().get() == 0`.
-* Corrects the earlier string check (`row.findtext('endTime') == '0'`), which could evaluate incorrectly
-  depending on whitespace or interval representations.
+* Uses `load_asdm_table(d, 'Flag')` (`pyasdm.FlagTable`) and evaluates `row.getEndTime().get() == 0`.
+* Fixes the earlier inverted check (`if int(endtime):`), which previously triggered on non-zero `endTime` values
+  instead of `endTime == 0`.
 
 ---
 
@@ -83,13 +89,14 @@ intervals in VLA online flags:
   supports both transparently.
 * **Safer data types**: Avoids brittle string splitting on whitespace and manual array indexing. Quantities,
   enums, and array shapes are validated according to the official ASDM data model.
-* **No `minidom` leaks**: Streamed row iteration avoids DOM tree memory issues in long pipeline runs.
+* **Unified table access**: Wrapping `pyasdm` access and directory resolution in `pipeline.infrastructure.utils.asdm`
+  keeps binary/XML handling and `origin_ms` fallback consistent across pipeline modules.
 
 ### Caveats and Mitigations
 * **External dependency**: Adds `pyasdm>=0.0.7` to `pyproject.toml` and `pixi.lock`.
-* **Cold parse time**: Pure-Python XML parsing in `pyasdm` takes ~40–100 ms per table compared to ~2–3 ms
-  for C-based `ElementTree`. However, because tables are parsed only once during import (total overhead < 0.15s)
-  and cached in memory thereafter, the macro-level impact on pipeline runtime is imperceptible.
+* **Cold parse time & in-memory XML DOM**: `pyasdm` `fromXML()` still parses XML via `xml.dom.minidom.parseString()`
+  in pure Python rather than C-based `ElementTree`. Caching `ms.asdm_spw_mapping` on the `MeasurementSet`
+  domain object avoids repeatedly re-parsing `SpectralWindow` and `DataDescription` across later task stages.
 * **Schema header strictness**: `pyasdm` expects complete ASDM table structures with root container entities.
   For legacy mock XML fragments in unit tests that lack these headers, touchpoints retain fallbacks to `ElementTree`.
 
@@ -97,9 +104,12 @@ intervals in VLA online flags:
 
 ## Guidelines for Developers
 
-* **Use `pyasdm` table access**: When reading ASDM tables, prefer `pyasdm.ASDM()` rather than introducing
-  new XML string parsers.
-* **Check for both extensions**: Look for `{table}.xml` and `{table}.bin` in candidate directories.
-* **Use `ms.origin_ms`**: For transformed or split MSes, look up metadata in `ms.origin_ms`.
+* **Use `utils.load_asdm_table`**: When reading ASDM tables, use `pipeline.infrastructure.utils.asdm.load_asdm_table`
+  (which wraps `pyasdm.ASDM()` and handles both `{table}.xml` and `{table}.bin`) rather than introducing new XML
+  string parsers.
+* **Use `utils.get_candidate_ms_dirs`**: When looking up tables for an MS, check `[ms.name, ms.origin_ms]` via
+  `get_candidate_ms_dirs(ms)` so transformed or split MSes fall back to `ms.origin_ms`.
+* **Propagate metadata on derived MSes**: Call `copy_asdm_table_files` and `propagate_ms_asdm_metadata` when
+  creating child MS objects.
 * **Cache on domain objects**: Do not re-parse ASDM tables inside per-spw or per-field loops; store computed
-  results on the `MeasurementSet` object.
+  mappings on the `MeasurementSet` object (avoiding caching empty `{}` results before `origin_ms` is set).

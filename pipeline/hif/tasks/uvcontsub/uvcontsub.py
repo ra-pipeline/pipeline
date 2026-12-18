@@ -286,9 +286,7 @@ class SerialUVcontSub(basetask.StandardTaskTemplate):
             for ms in observing_run.measurement_sets:
                 LOG.debug('Setting session to %s for %s', self.inputs.ms.session, ms.basename)
                 ms.session = self.inputs.ms.session
-                ms.origin_ms = getattr(self.inputs.ms, 'origin_ms', None) or self.inputs.ms.name
-                if hasattr(self.inputs.ms, 'asdm_spw_mapping') and self.inputs.ms.asdm_spw_mapping is not None:
-                    ms.asdm_spw_mapping = dict(self.inputs.ms.asdm_spw_mapping)
+                utils.propagate_ms_asdm_metadata(ms, self.inputs.ms)
                 ms.set_data_column(DataType.REGCAL_LINE_SCIENCE, 'DATA')
             result.line_mses.extend(observing_run.measurement_sets)
 
@@ -309,13 +307,13 @@ class SerialUVcontSub(basetask.StandardTaskTemplate):
 
     @staticmethod
     def _copy_xml_files(vis, outputvis):
-        for xml_filename in ['SpectralWindow.xml', 'DataDescription.xml']:
-            vis_source = os.path.join(vis, xml_filename)
-            outputvis_target_line = os.path.join(outputvis, xml_filename)
-            if os.path.exists(vis_source) and os.path.exists(outputvis):
-                LOG.info('Copying %s from original MS to science targets line MS', xml_filename)
-                LOG.trace('Copying %s: %s to %s', xml_filename, vis_source, outputvis_target_line)
-                shutil.copyfile(vis_source, outputvis_target_line)
+        utils.copy_asdm_table_files(
+            vis,
+            outputvis,
+            ('SpectralWindow', 'DataDescription'),
+            source_label='original MS',
+            target_label='science targets line MS',
+        )
 
     @staticmethod
     def _precheck_contdat():

@@ -5,7 +5,7 @@ import numpy
 import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.api as api
 from pipeline.hsd.heuristics import DataTypeHeuristics
-from pipeline.infrastructure import casa_tools
+from pipeline.infrastructure import casa_tools, utils
 
 LOG = infrastructure.get_logger(__name__)
 
@@ -150,32 +150,13 @@ class AsdmCalibrationTypeHeuristics(api.Heuristic):
         Returns:
             Calibration type ('ps' or 'none').
         """
-        caltype = 'none'
-
-        try:
-            import pyasdm
-
-            asdm = pyasdm.ASDM()
-            scan_table = asdm.getScan()
-            try:
-                scan_table.setFromFile(filename)
-                for row in scan_table.get():
-                    intents = [str(x) for x in row.getScanIntent()]
-                    if any('OBSERVE_TARGET' in intent for intent in intents):
-                        return 'ps'
-                return 'none'
-            except Exception:
-                xml_path = os.path.join(filename, 'Scan.xml')
-                if os.path.exists(xml_path):
-                    with open(xml_path, 'r', encoding='utf-8') as f:
-                        scan_table.fromXML(f.read())
-                    for row in scan_table.get():
-                        intents = [str(x) for x in row.getScanIntent()]
-                        if any('OBSERVE_TARGET' in intent for intent in intents):
-                            return 'ps'
-                    return 'none'
-        except Exception:
-            pass
+        scan_table = utils.load_asdm_table(filename, 'Scan')
+        if scan_table is not None:
+            for row in scan_table.get():
+                intents = [str(x) for x in row.getScanIntent()]
+                if any('OBSERVE_TARGET' in intent for intent in intents):
+                    return 'ps'
+            return 'none'
 
         scan_table_xml = os.path.join(filename, 'Scan.xml')
         if os.path.exists(scan_table_xml):
@@ -186,8 +167,7 @@ class AsdmCalibrationTypeHeuristics(api.Heuristic):
                 for node in tree.findall('.//scanIntent'):
                     if node.text and 'OBSERVE_TARGET' in node.text:
                         return 'ps'
-            except Exception:
-                pass
+            except (OSError, ElementTree.ParseError) as exc:
+                LOG.debug('Could not parse Scan XML at %s: %s', scan_table_xml, exc)
 
-        return caltype
-
+        return 'none'

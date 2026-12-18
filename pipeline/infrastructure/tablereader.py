@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bisect
 import collections
+from collections.abc import Mapping
 import datetime
 import functools
 import itertools
@@ -897,39 +898,20 @@ class SpectralWindowTable:
 
         Handles both XML and binary MIME table formats.
         """
-        try:
-            import pyasdm
-        except ImportError:
-            return None
-
         basename = os.path.basename(xml_path)
-        dirname = os.path.dirname(xml_path)
-        asdm = pyasdm.ASDM()
-
         if basename in ('SpectralWindow.xml', 'SpectralWindow.bin'):
-            table = asdm.getSpectralWindow()
+            table_name = 'SpectralWindow'
         elif basename in ('DataDescription.xml', 'DataDescription.bin'):
-            table = asdm.getDataDescription()
+            table_name = 'DataDescription'
         else:
             return None
 
-        # If the directory exists and contains table files, try setFromFile first
-        # to properly handle BulkStoreRef/MIME binary files
-        if dirname and os.path.isdir(dirname):
-            try:
-                table.setFromFile(dirname)
-                return [row.getSpectralWindowId().getTagValue() for row in table.get()]
-            except Exception:
-                pass
-
-        # Otherwise try fromXML directly on the file contents
-        try:
-            with open(xml_path, 'r', encoding='utf-8') as f:
-                xmlstr = f.read()
-            table.fromXML(xmlstr)
-            return [row.getSpectralWindowId().getTagValue() for row in table.get()]
-        except Exception:
+        dirname = os.path.dirname(os.path.abspath(xml_path))
+        table = utils.load_asdm_table(dirname, table_name)
+        if table is None:
             return None
+
+        return [row.getSpectralWindowId().getTagValue() for row in table.get()]
 
     @staticmethod
     def parse_spectral_window_ids_from_xml(xml_path: str) -> list[int]:
@@ -948,6 +930,9 @@ class SpectralWindowTable:
         pyasdm_ids = SpectralWindowTable._parse_spectral_window_ids_via_pyasdm(xml_path)
         if pyasdm_ids is not None:
             return pyasdm_ids
+
+        if xml_path.endswith('.bin'):
+            return []
 
         ids = []
         try:
@@ -976,11 +961,7 @@ class SpectralWindowTable:
             List of integers corresponding to ASDM spectral window IDs.
         """
         result = []
-        candidate_dirs = [ms.name]
-        if hasattr(ms, 'origin_ms') and ms.origin_ms and ms.origin_ms != ms.name:
-            candidate_dirs.append(ms.origin_ms)
-
-        for candidate_dir in candidate_dirs:
+        for candidate_dir in utils.get_candidate_ms_dirs(ms):
             for filename in ('DataDescription.xml', 'DataDescription.bin'):
                 xml_path = os.path.join(candidate_dir, filename)
                 if os.path.exists(xml_path):
@@ -1004,11 +985,7 @@ class SpectralWindowTable:
             List of integers corresponding to ASDM spectral window IDs.
         """
         result = []
-        candidate_dirs = [ms.name]
-        if hasattr(ms, 'origin_ms') and ms.origin_ms and ms.origin_ms != ms.name:
-            candidate_dirs.append(ms.origin_ms)
-
-        for candidate_dir in candidate_dirs:
+        for candidate_dir in utils.get_candidate_ms_dirs(ms):
             for filename in ('SpectralWindow.xml', 'SpectralWindow.bin'):
                 xml_path = os.path.join(candidate_dir, filename)
                 if os.path.exists(xml_path):
@@ -1029,17 +1006,19 @@ class SpectralWindowTable:
         Returns:
             Dict of ASDM spw ID to MS spw ID.
         """
-        if getattr(ms, 'asdm_spw_mapping', None) is not None:
-            return ms.asdm_spw_mapping
+        cached = getattr(ms, 'asdm_spw_mapping', None)
+        if isinstance(cached, Mapping) and cached:
+            return cached
 
         dd_spws = SpectralWindowTable.get_data_description_spw_ids(ms)
         spw_spws = SpectralWindowTable.get_spectral_window_spw_ids(ms)
         asdm_ids = [i for i in spw_spws if i in dd_spws] + [i for i in spw_spws if i not in dd_spws]
         mapping = {k: v for k, v in zip(asdm_ids, spw_spws)}
-        try:
-            ms.asdm_spw_mapping = mapping
-        except Exception:
-            pass
+        if mapping:
+            try:
+                ms.asdm_spw_mapping = mapping
+            except Exception:
+                pass
         return mapping
 
 

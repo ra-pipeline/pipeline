@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest import mock
 
+import pyasdm
+
 from pipeline.infrastructure.tablereader import SpectralWindowTable
 
 SYNTHETIC_SPECTRAL_WINDOW_XML = """\
@@ -137,3 +139,50 @@ def test_origin_ms_fallback_for_spw_ids(tmp_path):
 
     mapping = SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms)
     assert mapping == {1: 0, 2: 1, 0: 2}
+
+
+def test_parse_spectral_window_ids_from_bin(tmp_path):
+    """Test extracting spectral window IDs from binary MIME tables."""
+    asdm = pyasdm.ASDM()
+    spw_table = asdm.getSpectralWindow()
+    spw_table.fromXML(SYNTHETIC_SPECTRAL_WINDOW_XML)
+    spw_table._fileAsBin = True
+    spw_table.toFile(str(tmp_path))
+
+    dd_table = asdm.getDataDescription()
+    dd_table.fromXML(SYNTHETIC_DATA_DESCRIPTION_XML)
+    dd_table._fileAsBin = True
+    dd_table.toFile(str(tmp_path))
+
+    # Remove XML headers to test pure .bin lookup
+    (tmp_path / 'SpectralWindow.xml').unlink()
+    (tmp_path / 'DataDescription.xml').unlink()
+
+    ms = mock.MagicMock()
+    ms.name = str(tmp_path)
+    ms.origin_ms = None
+    ms.asdm_spw_mapping = None
+
+    assert SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms) == {1: 0, 2: 1, 0: 2}
+
+
+def test_empty_spw_mapping_is_not_cached(tmp_path):
+    """Test empty mapping is not cached so subsequent origin_ms assignment can succeed."""
+    split_dir = tmp_path / 'split.ms'
+    split_dir.mkdir()
+    origin_dir = tmp_path / 'origin.ms'
+    origin_dir.mkdir()
+    (origin_dir / 'SpectralWindow.xml').write_text(SYNTHETIC_SPECTRAL_WINDOW_XML)
+    (origin_dir / 'DataDescription.xml').write_text(SYNTHETIC_DATA_DESCRIPTION_XML)
+
+    ms = mock.MagicMock()
+    ms.name = str(split_dir)
+    ms.origin_ms = str(split_dir)
+    ms.asdm_spw_mapping = None
+
+    assert SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms) == {}
+    assert ms.asdm_spw_mapping is None
+
+    ms.origin_ms = str(origin_dir)
+    assert SpectralWindowTable.get_asdm_to_ms_spw_mapping(ms) == {1: 0, 2: 1, 0: 2}
+    assert ms.asdm_spw_mapping == {1: 0, 2: 1, 0: 2}

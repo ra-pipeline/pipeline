@@ -1113,13 +1113,13 @@ class Selfcal(basetask.StandardTaskTemplate):
 
     @staticmethod
     def _copy_xml_files(vis, outputvis):
-        for xml_filename in ['SpectralWindow.xml', 'DataDescription.xml']:
-            vis_source = os.path.join(vis, xml_filename)
-            outputvis_targets_contline = os.path.join(outputvis, xml_filename)
-            if os.path.exists(vis_source) and os.path.exists(outputvis):
-                LOG.info('Copying %s from original MS to science targets cont+line MS', xml_filename)
-                LOG.trace('Copying %s: %s to %s', xml_filename, vis_source, outputvis_targets_contline)
-                shutil.copyfile(vis_source, outputvis_targets_contline)
+        utils.copy_asdm_table_files(
+            vis,
+            outputvis,
+            ('SpectralWindow', 'DataDescription'),
+            source_label='original MS',
+            target_label='science targets cont+line MS',
+        )
 
     @staticmethod
     def get_desired_width(meanfreq):

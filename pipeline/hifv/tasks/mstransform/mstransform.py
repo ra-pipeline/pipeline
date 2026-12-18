@@ -242,7 +242,7 @@ class VlaMstransform(mst.SerialMstransform):
             LOG.debug('Setting session to %s for %s', self.inputs.ms.session, ms.basename)
             ms.session = self.inputs.ms.session
             LOG.debug('Setting data_column and origin_ms.')
-            ms.origin_ms = self.inputs.ms.origin_ms
+            infrastructure.utils.propagate_ms_asdm_metadata(ms, self.inputs.ms)
             ms.set_data_column(datatype, 'DATA')
             # Propagate spectral line spw designation from source MS
             for spw in ms.get_all_spectral_windows():

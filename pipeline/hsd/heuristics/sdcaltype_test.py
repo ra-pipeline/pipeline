@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pyasdm
+
 from pipeline.hsd.heuristics.sdcaltype import AsdmCalibrationTypeHeuristics
 
 SYNTHETIC_SCAN_TARGET_XML = """\
@@ -97,3 +99,34 @@ def test_asdm_caltype_fallback_to_elementtree(tmp_path):
 
     (tmp_path / 'Scan.xml').write_text(SYNTHETIC_PARTIAL_XML_NOT_TARGET)
     assert h.calculate(str(tmp_path)) == 'none'
+
+
+def test_asdm_caltype_via_pyasdm_bin(tmp_path):
+    """Test AsdmCalibrationTypeHeuristics reads binary MIME Scan.bin tables."""
+    asdm = pyasdm.ASDM()
+    scan_table = asdm.getScan()
+    scan_table.fromXML(SYNTHETIC_SCAN_TARGET_XML)
+    scan_table._fileAsBin = True
+    scan_table.toFile(str(tmp_path))
+    (tmp_path / 'Scan.xml').unlink()
+
+    h = AsdmCalibrationTypeHeuristics()
+    assert h.calculate(str(tmp_path)) == 'ps'
+
+
+def test_asdm_caltype_checks_all_scans_in_fallback(tmp_path):
+    """Test AsdmCalibrationTypeHeuristics inspects scans beyond the first row."""
+    (tmp_path / 'Scan.xml').write_text(
+        """\
+<ScanTable>
+  <row>
+    <scanIntent>1 1 CALIBRATE_ATMOSPHERE</scanIntent>
+  </row>
+  <row>
+    <scanIntent>1 1 OBSERVE_TARGET</scanIntent>
+  </row>
+</ScanTable>
+"""
+    )
+    h = AsdmCalibrationTypeHeuristics()
+    assert h.calculate(str(tmp_path)) == 'ps'

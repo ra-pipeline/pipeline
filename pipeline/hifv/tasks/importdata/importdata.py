@@ -1,6 +1,5 @@
 import collections
 import os
-import shutil
 
 import numpy
 
@@ -300,13 +299,13 @@ class SerialVLAImportData(importdata.ImportData):
 
         self._executor.execute(task)
 
-        for xml_filename in ['Source.xml', 'SpectralWindow.xml', 'DataDescription.xml']:
-            asdm_source = os.path.join(asdm, xml_filename)
-            if os.path.exists(asdm_source):
-                vis_source = os.path.join(vis, xml_filename)
-                LOG.info('Copying %s from ASDM to measurement set', xml_filename)
-                LOG.trace('Copying %s: %s to %s', xml_filename, asdm_source, vis_source)
-                shutil.copyfile(asdm_source, vis_source)
+        infrastructure.utils.copy_asdm_table_files(
+            asdm,
+            vis,
+            ('Source', 'SpectralWindow', 'DataDescription'),
+            source_label='ASDM',
+            target_label='measurement set',
+        )
 
 
 @task_registry.set_equivalent_casa_task('hifv_importdata')

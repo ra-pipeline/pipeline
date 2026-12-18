@@ -163,7 +163,7 @@ class MsSplit(basetask.StandardTaskTemplate):
         for ms in observing_run.measurement_sets:
             LOG.debug('Setting session to %s for %s', self.inputs.ms.session, ms.basename)
             ms.session = self.inputs.ms.session
-            ms.origin_ms = self.inputs.ms.origin_ms
+            infrastructure.utils.propagate_ms_asdm_metadata(ms, self.inputs.ms)
             self._set_data_column_to_ms(ms)
 
         # Note there will be only 1 MS in the temporary observing run structure
