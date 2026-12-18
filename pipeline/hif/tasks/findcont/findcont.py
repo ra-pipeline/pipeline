@@ -481,10 +481,15 @@ class FindCont(basetask.StandardTaskTemplate):
                         LOG.info('Applying binning factor %d' % (target['nbin']))
                         channel_width *= target['nbin']
 
-                    # Get real spwid
-                    ref_ms = context.observing_run.get_ms(vislist[0])
-                    real_spwid = context.observing_run.virtual2real_spw_id(int(spwid), ref_ms)
-                    real_spwid_obj = ref_ms.get_spectral_window(real_spwid)
+                    # Get real spwid from the contributing MS with coarsest channel width
+                    contributor = image_heuristics._get_coarsest_spw_contributor(int(spwid), vislist=vislist)
+                    if contributor is not None:
+                        ref_ms, real_spwid_obj = contributor
+                        real_spwid = real_spwid_obj.id
+                    else:
+                        ref_ms = context.observing_run.get_ms(vislist[0])
+                        real_spwid = context.observing_run.virtual2real_spw_id(int(spwid), ref_ms)
+                        real_spwid_obj = ref_ms.get_spectral_window(real_spwid)
 
                     if image_heuristics.is_eph_obj(target['field']):
                         # Determine extra channels to skip for ephemeris objects to
@@ -612,8 +617,12 @@ class FindCont(basetask.StandardTaskTemplate):
 
                     # Determine reprBW mode
                     repr_target, _, repr_spw, _, reprBW_mode, real_repr_target, _, _, _, _ = image_heuristics.representative_target()
-                    real_repr_spw = context.observing_run.virtual2real_spw_id(int(repr_spw), ref_ms)
-                    real_repr_spw_obj = ref_ms.get_spectral_window(real_repr_spw)
+                    repr_contributor = image_heuristics._get_coarsest_spw_contributor(int(repr_spw), vislist=vislist)
+                    if repr_contributor is not None:
+                        _, real_repr_spw_obj = repr_contributor
+                    else:
+                        real_repr_spw = context.observing_run.virtual2real_spw_id(int(repr_spw), ref_ms)
+                        real_repr_spw_obj = ref_ms.get_spectral_window(real_repr_spw)
 
                     if reprBW_mode in ['nbin', 'repr_spw']:
                         # Approximate reprBW with nbin

@@ -185,10 +185,8 @@ class CleanSummary:
                         parameters['prefix'] = None
 
                     virtual_spw = parameters['virtspw']
-                    ref_ms = self.context.observing_run.measurement_sets[0]
-                    real_spw = self.context.observing_run.virtual2real_spw_id(virtual_spw, ref_ms)
-                    real_spw_obj = ref_ms.get_spectral_window(real_spw)
-                    if real_spw_obj.receiver is not None and real_spw_obj.freq_lo is not None:
+                    ref_ms, real_spw, real_spw_obj = self._resolve_spw_for_spectra(virtual_spw)
+                    if real_spw_obj is not None and real_spw_obj.receiver is not None and real_spw_obj.freq_lo is not None:
                         rec_info = {'type': real_spw_obj.receiver, 'LO1': real_spw_obj.freq_lo[0].str_to_precision(12)}
                     else:
                         LOG.warning('Could not determine receiver type. Assuming TSB.')
@@ -224,6 +222,19 @@ class CleanSummary:
     def _is_cube_repbw(self, iteration, imagetype='image'):
         is_cube_or_repbw = any(keyword in iteration.get(imagetype, '') for keyword in ['cube', 'repBW'])
         return is_cube_or_repbw
+
+    def _resolve_spw_for_spectra(self, virtual_spw):
+        """Return the first MS, real SPW ID, and SpectralWindow matching ``virtual_spw``."""
+        mses = self.context.observing_run.measurement_sets
+        ref_ms = mses[0]
+        real_spw = None
+        for ms_candidate in mses:
+            real_spw = self.context.observing_run.virtual2real_spw_id(virtual_spw, ms_candidate)
+            if real_spw is not None:
+                ref_ms = ms_candidate
+                break
+        real_spw_obj = ref_ms.get_spectral_window(real_spw) if real_spw is not None else None
+        return ref_ms, real_spw, real_spw_obj
 
 class TcleanMajorCycleSummaryFigure:
     """Tclean major cycle summery statistics plot with two panels, contains:

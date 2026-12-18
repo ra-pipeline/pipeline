@@ -528,9 +528,13 @@ class Tclean(cleanbase.CleanBase):
             if self.image_heuristics.is_eph_obj(inputs.field):
                 # Determine extra channels to skip for ephemeris objects to
                 # account for fast moving objects.
-                ref_ms = context.observing_run.get_ms(inputs.vis[0])
-                real_spw = context.observing_run.virtual2real_spw_id(inputs.spw, ref_ms)
-                real_spw_obj = ref_ms.get_spectral_window(real_spw)
+                contributor = self.image_heuristics._get_coarsest_spw_contributor(inputs.spw, vislist=inputs.vis)
+                if contributor is not None:
+                    _, real_spw_obj = contributor
+                else:
+                    ref_ms = context.observing_run.get_ms(inputs.vis[0])
+                    real_spw = context.observing_run.virtual2real_spw_id(inputs.spw, ref_ms)
+                    real_spw_obj = ref_ms.get_spectral_window(real_spw)
                 centre_frequency_TOPO = float(real_spw_obj.centre_frequency.to_units(measures.FrequencyUnits.HERTZ))
                 channel_width_freq_TOPO = float(real_spw_obj.channels[0].getWidth().to_units(measures.FrequencyUnits.HERTZ))
                 freq0 = qaTool.quantity(centre_frequency_TOPO, 'Hz')
@@ -1061,9 +1065,7 @@ class Tclean(cleanbase.CleanBase):
             if inputs.specmode in ('mfs', 'cont'):
                 effbw = float(qaTool.getvalue(qaTool.convert(self.aggregate_lsrk_bw, 'Hz'))[0])
             else:
-                msobj = self.inputs.context.observing_run.get_ms(name=inputs.vis[0])
-                nbin = inputs.nbin if inputs.nbin is not None and inputs.nbin > 0 else 1
-                _, _, _, effbw = self.image_heuristics.get_bw_corr_factor(msobj, inputs.spw, nbin)
+                effbw = self._get_cube_effective_bandwidth(inputs)
 
             self._update_miscinfo(imagename=result.image.replace('.image', '.image' + extension),
                                   nfield=max([len(field_ids.split(',')) for field_ids in self.image_heuristics.field(inputs.intent, inputs.field)]),
@@ -1256,9 +1258,7 @@ class Tclean(cleanbase.CleanBase):
             if inputs.specmode in ('mfs', 'cont'):
                 effbw = float(qaTool.getvalue(qaTool.convert(self.aggregate_lsrk_bw, 'Hz'))[0])
             else:
-                msobj = self.inputs.context.observing_run.get_ms(name=inputs.vis[0])
-                nbin = inputs.nbin if inputs.nbin is not None and inputs.nbin > 0 else 1
-                _, _, _, effbw = self.image_heuristics.get_bw_corr_factor(msobj, inputs.spw, nbin)
+                effbw = self._get_cube_effective_bandwidth(inputs)
 
             self._update_miscinfo(imagename=result.image.replace('.image', '.image'+extension),
                                   nfield=max([len(field_ids.split(',')) for field_ids in self.image_heuristics.field(inputs.intent, inputs.field)]),
@@ -1416,9 +1416,7 @@ class Tclean(cleanbase.CleanBase):
             if inputs.specmode in ('mfs', 'cont'):
                 effbw = float(qaTool.getvalue(qaTool.convert(self.aggregate_lsrk_bw, 'Hz'))[0])
             else:
-                msobj = self.inputs.context.observing_run.get_ms(name=inputs.vis[0])
-                nbin = inputs.nbin if inputs.nbin is not None and inputs.nbin > 0 else 1
-                _, _, _, effbw = self.image_heuristics.get_bw_corr_factor(msobj, inputs.spw, nbin)
+                effbw = self._get_cube_effective_bandwidth(inputs)
 
             self._update_miscinfo(imagename=result.image.replace('.image', '.image'+extension),
                                   nfield=max([len(field_ids.split(',')) for field_ids in self.image_heuristics.field(inputs.intent, inputs.field)]),
@@ -1985,3 +1983,18 @@ class Tclean(cleanbase.CleanBase):
 
             # Save header back to image
             image.setmiscinfo(info)
+
+    def _get_cube_effective_bandwidth(self, inputs: TcleanInputs) -> float:
+        """Compute cube-mode effective bandwidth from the coarsest contributing SPW."""
+        nbin = inputs.nbin if inputs.nbin is not None and inputs.nbin > 0 else 1
+        contributor = self.image_heuristics._get_coarsest_spw_contributor(inputs.spw, vislist=inputs.vis)
+        if contributor is not None:
+            msobj, real_spw_obj = contributor
+            _, _, _, effbw = self.image_heuristics.get_bw_corr_factor(
+                msobj, inputs.spw, nbin, real_spwid=real_spw_obj.id
+            )
+            return effbw
+
+        msobj = self.inputs.context.observing_run.get_ms(name=inputs.vis[0])
+        _, _, _, effbw = self.image_heuristics.get_bw_corr_factor(msobj, inputs.spw, nbin)
+        return effbw

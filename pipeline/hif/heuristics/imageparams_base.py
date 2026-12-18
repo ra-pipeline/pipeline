@@ -32,6 +32,8 @@ from pipeline.infrastructure.utils.conversion import phasecenter_to_skycoord, re
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pipeline.domain.measurementset import MeasurementSet
+    from pipeline.domain.spectralwindow import SpectralWindow
     from pipeline.hif.tasks.makeimlist.cleantarget import CleanTarget
     from pipeline.infrastructure.vdp import StandardInputs
 
@@ -104,13 +106,45 @@ class ImageParamsHeuristics:
             spwidsclean = list(map(int, spwidsclean))
             self.spwids.update(spwidsclean)
 
+    def _resolve_real_spw_ids(self, spwid: int | str, ms: MeasurementSet) -> list[int]:
+        """Resolve a virtual SPW ID to all matching real SPW IDs in a MeasurementSet."""
+        real_spw_ids = self.observing_run.virtual2real_spw_ids(spwid, ms)
+        if isinstance(real_spw_ids, list):
+            return real_spw_ids
+        real_spwid = self.observing_run.virtual2real_spw_id(spwid, ms)
+        return [real_spwid] if real_spwid is not None else []
+
+    def _get_spw_contributors(
+        self, spwid: int | str, vislist: list[str] | None = None
+    ) -> list[tuple[MeasurementSet, SpectralWindow]]:
+        """Collect all ``(ms, spw)`` pairs contributing to a virtual SPW ID."""
+        target_vislist = self.vislist if vislist is None else vislist
+        contributors: list[tuple[MeasurementSet, SpectralWindow]] = []
+        for msname in target_vislist:
+            ms = self.observing_run.get_ms(name=msname)
+            for real_spwid in self._resolve_real_spw_ids(spwid, ms):
+                spw = ms.get_spectral_window(real_spwid)
+                if spw is not None:
+                    contributors.append((ms, spw))
+        return contributors
+
+    def _get_coarsest_spw_contributor(
+        self, spwid: int | str, vislist: list[str] | None = None
+    ) -> tuple[MeasurementSet, SpectralWindow] | None:
+        """Return the ``(ms, spw)`` contributor with the coarsest channel width."""
+        contributors = self._get_spw_contributors(spwid, vislist=vislist)
+        with_channels = [(ms, spw) for ms, spw in contributors if spw.channels]
+        if with_channels:
+            return max(
+                with_channels,
+                key=lambda pair: abs(float(pair[1].channels[0].getWidth().to_units(measures.FrequencyUnits.HERTZ))),
+            )
+        return contributors[0] if contributors else None
+
     def get_ref_msname(self, spwid):
-        """
-        Get the first MS name that contains data for the given spw ID.
-        """
+        """Get the first MS name that contains data for the given spw ID."""
         for msname in self.vislist:
-            real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-            if real_spwid is not None:
+            if self._resolve_real_spw_ids(spwid, self.observing_run.get_ms(msname)):
                 return msname
         raise Exception(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
 
@@ -131,13 +165,14 @@ class ImageParamsHeuristics:
                     diameters.append(antenna.diameter)
         smallest_diameter = np.min(np.array(diameters))
 
-        msname = self.get_ref_msname(spwid)
-        real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-        ms = self.observing_run.get_ms(name=msname)
-        spw = ms.get_spectral_window(real_spwid)
+        contributors = self._get_spw_contributors(spwid)
+        if not contributors:
+            raise Exception(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
 
-        ref_frequency = float(
-            spw.ref_frequency.to_units(measures.FrequencyUnits.HERTZ))
+        # Use the lowest reference frequency across contributing SPWs to yield the largest primary beam size.
+        ref_frequency = min(
+            float(spw.ref_frequency.to_units(measures.FrequencyUnits.HERTZ)) for _, spw in contributors
+        )
 
         # use the smallest antenna diameter and the reference frequency
         # to estimate the primary beam radius -
@@ -222,23 +257,29 @@ class ImageParamsHeuristics:
 
             for spwid in self.spwids:
                 try:
-                    msname = self.get_ref_msname(spwid)
-                    ms = self.observing_run.get_ms(name=msname)
-                    real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-                    spw = ms.get_spectral_window(real_spwid)
-                    # assemble continuum spw selection
-                    min_frequency = float(spw.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
-                    max_frequency = float(spw.max_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                    contributors = self._get_spw_contributors(spwid)
+                    if not contributors:
+                        raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
+                    # Assemble continuum spw selection spanning all contributing real SPWs
+                    min_frequency = min(
+                        float(spw.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ)) for _, spw in contributors
+                    )
+                    max_frequency = max(
+                        float(spw.max_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ)) for _, spw in contributors
+                    )
                     spw_sel_intervals = utils.spw_intersect([min_frequency, max_frequency], merged_line_ranges_GHz)
-                    spw_selection = ';'.join(['%.10f~%.10fGHz' % (float(spw_sel_interval[0]), float(
-                        spw_sel_interval[1])) for spw_sel_interval in spw_sel_intervals])
+                    spw_selection = ';'.join(
+                        f'{float(spw_sel_interval[0]):.10f}~{float(spw_sel_interval[1]):.10f}GHz'
+                        for spw_sel_interval in spw_sel_intervals
+                    )
 
                     # Skip selection syntax completely if the whole spw is selected
-                    if (spw_selection == '%.10f~%.10fGHz' % (float(min_frequency), float(max_frequency))):
+                    if spw_selection == f'{min_frequency:.10f}~{max_frequency:.10f}GHz':
                         spw_selection = ''
 
-                    for source_name in [s.name for s in ms.sources]:
-                        cont_ranges_spwsel[source_name][str(spwid)] = '%s LSRK' % (spw_selection)
+                    for ms, _ in contributors:
+                        for source_name in (s.name for s in ms.sources):
+                            cont_ranges_spwsel[source_name][str(spwid)] = f'{spw_selection} LSRK'
                 except Exception as e:
                     LOG.warning('Could not determine continuum ranges for spw %s. Exception: %s', spwid, str(e))
 
@@ -502,26 +543,34 @@ class ImageParamsHeuristics:
                         scanids = ','.join(utils.deduplicate(str(scan.id) for scan in scan_dos))
 
                         for spwid in spwids:
-                            real_spwid = self.observing_run.virtual2real_spw_id(spwid, ms)
-                            # continue if the spw was not used for these scans
-                            if not [scan for scan in scan_dos if real_spwid in {spw.id for spw in scan.spws}]:
-                                continue
+                            for real_spwid in self._resolve_real_spw_ids(spwid, ms):
+                                # continue if the spw was not used for these scans
+                                if not [scan for scan in scan_dos if real_spwid in {spw.id for spw in scan.spws}]:
+                                    continue
 
-                            try:
-                                taql = f"{'||'.join(['ANTENNA1==%d' % i for i in antenna_ids[os.path.basename(vis)]])}&&" \
-                                       f"{'||'.join(['ANTENNA2==%d' % i for i in antenna_ids[os.path.basename(vis)]])}"
-                                rtn = casa_tools.imager.selectvis(vis=vis,
-                                                                  field=field, spw=real_spwid, scan=scanids,
-                                                                  taql=taql, usescratch=False, writeaccess=False)
-                                if rtn is True:
-                                    # flag to say that imager has some valid data to work
-                                    # on
-                                    valid_data_for_vis = True
-                                    valid_data[(field, intent)] = True
-                                    valid_real_spwid_list_for_vis.append(real_spwid)
-                                    valid_virtual_spwid_list_for_vis.append(spwid)
-                            except:
-                                pass
+                                try:
+                                    vis_antennas = antenna_ids[os.path.basename(vis)]
+                                    ant1_clause = '||'.join(f'ANTENNA1=={i}' for i in vis_antennas)
+                                    ant2_clause = '||'.join(f'ANTENNA2=={i}' for i in vis_antennas)
+                                    taql = f'{ant1_clause}&&{ant2_clause}'
+                                    rtn = casa_tools.imager.selectvis(
+                                        vis=vis,
+                                        field=field,
+                                        spw=real_spwid,
+                                        scan=scanids,
+                                        taql=taql,
+                                        usescratch=False,
+                                        writeaccess=False,
+                                    )
+                                    if rtn is True:
+                                        # flag to say that imager has some valid data to work
+                                        # on
+                                        valid_data_for_vis = True
+                                        valid_data[(field, intent)] = True
+                                        valid_real_spwid_list_for_vis.append(real_spwid)
+                                        valid_virtual_spwid_list_for_vis.append(spwid)
+                                except Exception:
+                                    pass
 
                         if valid_data_for_vis:
                             valid_vis_list.append(vis)
@@ -711,14 +760,16 @@ class ImageParamsHeuristics:
             spwids = p.findall(' %s' % spwspec)
             spwids = list(set(map(int, spwids)))
 
-            # Use the first spw for the time being. TBD if this needs to be improved.
+            # Use the first virtual spw, aggregating across all contributing real SPWs.
             try:
-                msname = self.get_ref_msname(spwids[0])
-                real_spwid = self.observing_run.virtual2real_spw_id(spwids[0], self.observing_run.get_ms(msname))
-                ms = self.observing_run.get_ms(name=msname)
-                spw = ms.get_spectral_window(real_spwid)
-                bandwidth = spw.bandwidth
-                chan_widths = [c.getWidth() for c in spw.channels]
+                contributors = self._get_spw_contributors(spwids[0])
+                if not contributors:
+                    raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwids[0]}')
+                bandwidth = max(
+                    (spw.bandwidth for _, spw in contributors),
+                    key=lambda bw: float(bw.to_units(measures.FrequencyUnits.HERTZ)),
+                )
+                chan_widths = [c.getWidth() for _, spw in contributors for c in spw.channels]
 
                 # Currently imaging with a channel width of 15 MHz or the native
                 # width if larger and at least 8 channels
@@ -1183,50 +1234,28 @@ class ImageParamsHeuristics:
         spw_frequency_ranges = []
         for spwid in local_spwids:
             try:
-                msname = self.get_ref_msname(spwid)
-                ms = self.observing_run.get_ms(name=msname)
-                real_spwid = self.observing_run.virtual2real_spw_id(spwid, ms)
-                # PIPE-1886
-                # real_spwid can be NONE when the original B2B dataset read in
-                # with low and high freq spectral specs has all SPW in the
-                # list passed to this function (cont_spw_ids, from function
-                # representative_target, BELOW)
-                # if it is a None and we do have B2B data, use continue to
-                # ignore this spw which doesnt exist in the _target MS
+                contributors = self._get_spw_contributors(spwid)
+                if not contributors:
+                    raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
 
-                # PIPE-1935 reported the same error for cases of fully
-                # flagged spws where the new hif_uvcontsub skipped the
-                # spw in the subsequent MSes. Thus this patch should
-                # be applied to all cases, not just B2B.
-
-                # PIPE-1947 uncovered a wider problem of subsets of vis lists
-                # not containing data for a given spw ID. The new get_ref_msname
-                # method will throw an exception if there is no MS available,
-                # so one should never have the following case, but as it is
-                # close to finishing PL2023, we leave this statement for the
-                # time being.
-                if real_spwid is None:
-                    continue
-
-                spw = ms.get_spectral_window(real_spwid)
-                min_frequency_Hz = float(spw.min_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)
-                max_frequency_Hz = float(spw.max_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)
-                spw_frequency_ranges.append([min_frequency_Hz, max_frequency_Hz])
+                # PIPE-1886, PIPE-1935, PIPE-1947: iterate across all contributing MSes and real SPWs so
+                # sparse EBs and N-to-1 SPW mappings contribute their full merged frequency coverage.
+                for _, spw in contributors:
+                    min_frequency_Hz = float(spw.min_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)
+                    max_frequency_Hz = float(spw.max_frequency.convert_to(measures.FrequencyUnits.HERTZ).value)
+                    spw_frequency_ranges.append([min_frequency_Hz, max_frequency_Hz])
             except Exception as e:
                 # The warning message should only be logged if not in ALMA B2B mode (PIPE-832).
-                # Eventually, the "aggregrate_bandwidth" method should not even be called for
-                # spws that do not have data for a given field. This requires more elaborate
-                # refactoring of standard science spws given to the heuristics and in particular
-                # to the "representative_target" method.
                 try:
-                    # One can not try the above "ms" object as it will be undefined when checking
-                    # LF spws. So here just trying the first in the list.
-                    checkMS = self.observing_run.get_ms(self.vislist[0])
-                    b2bMode = checkMS.is_band_to_band
+                    b2bMode = any(self.observing_run.get_ms(msname).is_band_to_band for msname in self.vislist)
                 except Exception:
                     b2bMode = False
                 if not b2bMode:
-                    LOG.warning('Could not determine aggregate bandwidth frequency range for spw %s. Exception: %s', spwid, str(e))
+                    LOG.warning(
+                        'Could not determine aggregate bandwidth frequency range for spw %s. Exception: %s',
+                        spwid,
+                        e,
+                    )
 
         aggregate_bandwidth_Hz = np.sum([r[1] - r[0] for r in utils.merge_ranges(spw_frequency_ranges)])
 
@@ -1236,8 +1265,18 @@ class ImageParamsHeuristics:
 
         cqa = casa_tools.quanta
 
-        repr_ms = self.observing_run.get_ms(self.vislist[0])
-        repr_target = repr_ms.representative_target
+        repr_ms = None
+        repr_target = (None, None, None)
+        for visname in self.vislist:
+            candidate_ms = self.observing_run.get_ms(visname)
+            candidate_target = candidate_ms.representative_target
+            if candidate_target != (None, None, None) and candidate_target[0] != 'none':
+                repr_ms = candidate_ms
+                repr_target = candidate_target
+                break
+        if repr_ms is None:
+            repr_ms = self.observing_run.get_ms(self.vislist[0])
+            repr_target = repr_ms.representative_target
 
         reprBW_mode = 'nbin'
         if repr_target != (None, None, None) and repr_target[0] != 'none':
@@ -1257,7 +1296,7 @@ class ImageParamsHeuristics:
             elif cqa.gt(repr_target[2], cqa.mul(repr_spw_bw, 0.2)):
                 reprBW_mode = 'repr_spw'
 
-            science_goals = self.observing_run.get_measurement_sets()[0].science_goals
+            science_goals = repr_ms.science_goals
 
             # Check if there is a non-zero min/max angular resolution
             minAcceptableAngResolution = cqa.convert(self.proj_params.min_angular_resolution, 'arcsec')
@@ -1481,23 +1520,20 @@ class ImageParamsHeuristics:
 
     def width(self, spwid):
         try:
-            msname = self.get_ref_msname(spwid)
-            real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-            ms = self.observing_run.get_ms(name=msname)
-            spw = ms.get_spectral_window(real_spwid)
+            contributors = self._get_spw_contributors(spwid)
+            if not contributors:
+                raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
 
-            # negative widths appear to confuse clean,
-            if spw.channels[1].high > spw.channels[0].high:
-                width = spw.channels[1].high - spw.channels[0].high
-            else:
-                width = spw.channels[0].high - spw.channels[1].high
-            # increase width slightly to try to avoid the error:
-            # WARN SubMS::convertGridPars *** Requested new channel width is
-            # smaller than smallest original channel width.
-            # This should no longer be necessary (CASA >=4.7) and this width
-            # method does not seem to be used anywhere anyways.
-            # width = decimal.Decimal('1.0001') * width
-            width = str(width)
+            # Use the coarsest native channel width across all contributing real SPWs.
+            chan_widths = [
+                (
+                    spw.channels[1].high - spw.channels[0].high
+                    if spw.channels[1].high > spw.channels[0].high
+                    else spw.channels[0].high - spw.channels[1].high
+                )
+                for _, spw in contributors
+            ]
+            width = str(max(chan_widths, key=lambda w: float(w.to_units(measures.FrequencyUnits.HERTZ))))
         except Exception as e:
             LOG.warning('Could not determine width for spw %s. Exception: %s', spwid, str(e))
             width = ''
@@ -1506,24 +1542,23 @@ class ImageParamsHeuristics:
 
     def ncorr(self, spwid):
         try:
-            msname = self.get_ref_msname(spwid)
-            real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-            ms = self.observing_run.get_ms(name=msname)
-            spw = ms.get_spectral_window(real_spwid)
+            contributors = self._get_spw_contributors(spwid)
+            if not contributors:
+                raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
 
-            # Get the data description for this spw
-            dd = ms.get_data_description(spw=spw)
-            if dd is None:
-                LOG.debug('Missing data description for spw %s ' % spwid)
-                return 0
+            valid_ncorrs = []
+            for ms, spw in contributors:
+                dd = ms.get_data_description(spw=spw)
+                if dd is None:
+                    LOG.debug('Missing data description for spw %s', spwid)
+                    continue
+                n = len(dd.corr_axis)
+                if n not in {1, 2, 4}:
+                    LOG.debug('Wrong number of correlations %s for spw %s', n, spwid)
+                    continue
+                valid_ncorrs.append(n)
 
-            # Determine the number of correlations
-            #   Check that they are between 1 and 4
-            ncorr = len(dd.corr_axis)
-            if ncorr not in {1, 2, 4}:
-                LOG.debug('Wrong number of correlations %s for spw %s ' % (ncorr, spwid))
-                ncorr = 0
-
+            ncorr = min(valid_ncorrs) if valid_ncorrs else 0
         except Exception as e:
             LOG.warning('Could not determine ncorr for spw %s. Exception: %s', spwid, str(e))
             ncorr = 0
@@ -1593,18 +1628,18 @@ class ImageParamsHeuristics:
         max_freq_spwid = -1
         for spwid in spwspec.split(','):
             try:
-                msname = self.get_ref_msname(spwid)
-                ms = self.observing_run.get_ms(name=msname)
-                real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-                spw = ms.get_spectral_window(real_spwid)
-                min_frequency = float(spw.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
-                if (min_frequency < abs_min_frequency):
-                    abs_min_frequency = min_frequency
-                    min_freq_spwid = spwid
-                max_frequency = float(spw.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
-                if (max_frequency > abs_max_frequency):
-                    abs_max_frequency = max_frequency
-                    max_freq_spwid = spwid
+                contributors = self._get_spw_contributors(spwid)
+                if not contributors:
+                    raise ValueError(f'Vis list {self.vislist} does not contain any MS with data for spw {spwid}')
+                for _, spw in contributors:
+                    min_frequency = float(spw.min_frequency.to_units(measures.FrequencyUnits.HERTZ))
+                    if min_frequency < abs_min_frequency:
+                        abs_min_frequency = min_frequency
+                        min_freq_spwid = spwid
+                    max_frequency = float(spw.max_frequency.to_units(measures.FrequencyUnits.HERTZ))
+                    if max_frequency > abs_max_frequency:
+                        abs_max_frequency = max_frequency
+                        max_freq_spwid = spwid
             except Exception as e:
                 LOG.warning('Could not determine min/max frequency for spw %s. Exception: %s', spwid, str(e))
 
@@ -1724,72 +1759,149 @@ class ImageParamsHeuristics:
         aggregate_lsrk_bw = '0.0GHz'
 
         for spwid in inputs.spw.split(','):
+            aggregate_spw_lsrk_bw = '0.0GHz'
             try:
-                msname = self.get_ref_msname(spwid)
-                ms = self.observing_run.get_ms(name=msname)
-                real_spwid = self.observing_run.virtual2real_spw_id(spwid, self.observing_run.get_ms(msname))
-                spw_info = ms.get_spectral_window(real_spwid)
+                contributors = self._get_spw_contributors(spwid, vislist=inputs.vis)
+                if not contributors:
+                    raise ValueError(f'Vis list {inputs.vis} does not contain any MS with data for spw {spwid}')
 
-                num_channels.append(spw_info.num_channels)
+                has_spw_per_ms = [
+                    bool(self._resolve_real_spw_ids(spwid, self.observing_run.get_ms(msname)))
+                    for msname in inputs.vis
+                ]
+                spw_num_channels = [spw_info.num_channels for _, spw_info in contributors]
+                spw_min_freqs = [
+                    float(spw_info.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                    for _, spw_info in contributors
+                ]
+                spw_max_freqs = [
+                    float(spw_info.max_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                    for _, spw_info in contributors
+                ]
+                num_channels.extend(spw_num_channels)
+                min_frequency = min(spw_min_freqs)
+                max_frequency = max(spw_max_freqs)
 
-                min_frequency = float(spw_info.min_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
-                max_frequency = float(spw_info.max_frequency.to_units(measures.FrequencyUnits.GIGAHERTZ))
+                # Save per-contributor spw ranges
+                for min_freq_i, max_freq_i in zip(spw_min_freqs, spw_max_freqs):
+                    total_ms_frame_freq_ranges.append((min_freq_i, max_freq_i))
 
-                # Save spw width
-                total_ms_frame_freq_ranges.append((min_frequency, max_frequency))
-
-                if 'spw%s' % (spwid) in inputs.spwsel_lsrk:
-                    if (inputs.spwsel_lsrk['spw%s' % (spwid)] not in ('ALL', 'ALLCONT', '', 'NONE')):
-                        freq_selection, refer = inputs.spwsel_lsrk['spw%s' % (spwid)].split()
-                        if (refer in ('LSRK', 'SOURCE', 'REST')):
+                if f'spw{spwid}' in inputs.spwsel_lsrk:
+                    if inputs.spwsel_lsrk[f'spw{spwid}'] not in ('ALL', 'ALLCONT', '', 'NONE'):
+                        freq_selection, refer = inputs.spwsel_lsrk[f'spw{spwid}'].split()
+                        if refer in ('LSRK', 'SOURCE', 'REST'):
                             # Convert to TOPO
                             spw_name = self.observing_run.virtual_science_spw_ids[int(spwid)]
-                            ms_frame_freq_selections, ms_frame_chan_selections, aggregate_spw_lsrk_bw, ms_frame = contfile_handler.to_ms_frame(inputs.spwsel_lsrk['spw%s' % (spwid)], inputs.vis, ref_field_ids, spwid, self.observing_run, spw_name)
-                            spw_ms_frame_freq_param_lists.append(['%s:%s' % (spwid, ms_frame_freq_selection.split()[0]) for ms_frame_freq_selection in ms_frame_freq_selections])
-                            spw_ms_frame_chan_param_lists.append(['%s:%s' % (spwid, ms_frame_chan_selection.split()[0]) for ms_frame_chan_selection in ms_frame_chan_selections])
-                            for i in range(len(inputs.vis)):
-                                spw_ms_frame_freq_param_dict[os.path.basename(inputs.vis[i])][spwid] = ms_frame_freq_selections[i].split()[0]
-                                spw_ms_frame_chan_param_dict[os.path.basename(inputs.vis[i])][spwid] = ms_frame_chan_selections[i].split()[0]
-                            # Count only one selection !
-                            for ms_frame_freq_range in ms_frame_freq_selections[0].split(';'):
-                                f1, sep, f2, unit = p.findall(ms_frame_freq_range)[0]
-                                ms_frame_freq_ranges.append((float(f1), float(f2)))
+                            ms_frame_freq_selections, ms_frame_chan_selections, aggregate_spw_lsrk_bw, ms_frame = (
+                                contfile_handler.to_ms_frame(
+                                    inputs.spwsel_lsrk[f'spw{spwid}'],
+                                    inputs.vis,
+                                    ref_field_ids,
+                                    spwid,
+                                    self.observing_run,
+                                    spw_name,
+                                )
+                            )
+                            spw_ms_frame_freq_param_lists.append(
+                                [
+                                    'NONE'
+                                    if sel == 'NONE'
+                                    else (spwid if not sel else f'{spwid}:{sel.split()[0]}')
+                                    for sel in ms_frame_freq_selections
+                                ]
+                            )
+                            spw_ms_frame_chan_param_lists.append(
+                                [
+                                    'NONE'
+                                    if sel == 'NONE'
+                                    else (spwid if not sel else f'{spwid}:{sel.split()[0]}')
+                                    for sel in ms_frame_chan_selections
+                                ]
+                            )
+                            for i, msname in enumerate(inputs.vis):
+                                freq_token = ms_frame_freq_selections[i].split()[0] if ms_frame_freq_selections[i] else ''
+                                chan_token = ms_frame_chan_selections[i].split()[0] if ms_frame_chan_selections[i] else ''
+                                spw_ms_frame_freq_param_dict[os.path.basename(msname)][spwid] = (
+                                    '' if freq_token == 'NONE' else freq_token
+                                )
+                                spw_ms_frame_chan_param_dict[os.path.basename(msname)][spwid] = (
+                                    '' if chan_token == 'NONE' else chan_token
+                                )
+                            # Count only the first valid selection
+                            first_valid_freq_sel = next(
+                                (sel for sel in ms_frame_freq_selections if sel not in ('', 'NONE')), ''
+                            )
+                            if first_valid_freq_sel:
+                                for ms_frame_freq_range in first_valid_freq_sel.split(';'):
+                                    matches = p.findall(ms_frame_freq_range)
+                                    if matches:
+                                        f1, sep, f2, unit = matches[0]
+                                        ms_frame_freq_ranges.append((float(f1), float(f2)))
                         else:
-                            LOG.warning('Cannot convert {!s} frequency selection properly to TOPO. Using plain ranges for all MSs.'.format(refer))
-                            spw_ms_frame_freq_param_lists.append(['%s:%s' % (spwid, freq_selection)] * len(inputs.vis))
+                            max_nchan = max(spw_num_channels)
+                            LOG.warning(
+                                'Cannot convert %s frequency selection properly to TOPO. Using plain ranges for all MSs.',
+                                refer,
+                            )
+                            spw_ms_frame_freq_param_lists.append(
+                                [f'{spwid}:{freq_selection}' if has_spw else 'NONE' for has_spw in has_spw_per_ms]
+                            )
                             # TODO: Need to derive real channel ranges
-                            spw_ms_frame_chan_param_lists.append(['%s:0~%s' % (spwid, spw_info.num_channels - 1)] * len(inputs.vis))
-                            for i in range(len(inputs.vis)):
-                                spw_ms_frame_freq_param_dict[os.path.basename(inputs.vis[i])][spwid] = freq_selection.split()[0]
+                            spw_ms_frame_chan_param_lists.append(
+                                [f'{spwid}:0~{max_nchan - 1}' if has_spw else 'NONE' for has_spw in has_spw_per_ms]
+                            )
+                            freq_token = freq_selection.split()[0]
+                            for msname, has_spw in zip(inputs.vis, has_spw_per_ms):
+                                spw_ms_frame_freq_param_dict[os.path.basename(msname)][spwid] = (
+                                    freq_token if has_spw else ''
+                                )
                                 # TODO: Need to derive real channel ranges
-                                spw_ms_frame_chan_param_dict[os.path.basename(inputs.vis[i])][spwid] = '0~%d' % (spw_info.num_channels - 1)
+                                spw_ms_frame_chan_param_dict[os.path.basename(msname)][spwid] = (
+                                    f'0~{max_nchan - 1}' if has_spw else ''
+                                )
                             # Count only one selection !
-                            aggregate_spw_lsrk_bw = '0.0GHz'
                             for freq_range in freq_selection.split(';'):
                                 f1, sep, f2, unit = p.findall(freq_range)[0]
                                 ms_frame_freq_ranges.append((float(f1), float(f2)))
-                                delta_f = qaTool.sub('%s%s' % (f2, unit), '%s%s' % (f1, unit))
+                                delta_f = qaTool.sub(f'{f2}{unit}', f'{f1}{unit}')
                                 aggregate_spw_lsrk_bw = qaTool.add(aggregate_spw_lsrk_bw, delta_f)
                     else:
-                        spw_ms_frame_freq_param_lists.append([spwid] * len(inputs.vis))
-                        spw_ms_frame_chan_param_lists.append([spwid] * len(inputs.vis))
+                        spw_ms_frame_freq_param_lists.append(
+                            [spwid if has_spw else 'NONE' for has_spw in has_spw_per_ms]
+                        )
+                        spw_ms_frame_chan_param_lists.append(
+                            [spwid if has_spw else 'NONE' for has_spw in has_spw_per_ms]
+                        )
                         for msname in inputs.vis:
                             spw_ms_frame_freq_param_dict[os.path.basename(msname)][spwid] = ''
                             spw_ms_frame_chan_param_dict[os.path.basename(msname)][spwid] = ''
                         ms_frame_freq_ranges.append((min_frequency, max_frequency))
-                        aggregate_spw_lsrk_bw = '%.10fGHz' % (max_frequency - min_frequency)
-                        if (inputs.spwsel_lsrk['spw%s' % (spwid)] not in ('ALL', 'ALLCONT')) and (inputs.intent == 'TARGET') and (inputs.specmode in ('mfs', 'cont') and self.warn_missing_cont_ranges()):
-                            LOG.warning('No continuum frequency selection for Target Field %s SPW %s' % (inputs.field, spwid))
+                        aggregate_spw_lsrk_bw = f'{max_frequency - min_frequency:.10f}GHz'
+                        if (
+                            inputs.spwsel_lsrk[f'spw{spwid}'] not in ('ALL', 'ALLCONT')
+                            and inputs.intent == 'TARGET'
+                            and inputs.specmode in ('mfs', 'cont')
+                            and self.warn_missing_cont_ranges()
+                        ):
+                            LOG.warning(
+                                'No continuum frequency selection for Target Field %s SPW %s', inputs.field, spwid
+                            )
                 else:
-                    spw_ms_frame_freq_param_lists.append([spwid] * len(inputs.vis))
-                    spw_ms_frame_chan_param_lists.append([spwid] * len(inputs.vis))
+                    spw_ms_frame_freq_param_lists.append([spwid if has_spw else 'NONE' for has_spw in has_spw_per_ms])
+                    spw_ms_frame_chan_param_lists.append([spwid if has_spw else 'NONE' for has_spw in has_spw_per_ms])
                     for msname in inputs.vis:
                         spw_ms_frame_freq_param_dict[os.path.basename(msname)][spwid] = ''
                         spw_ms_frame_chan_param_dict[os.path.basename(msname)][spwid] = ''
                     ms_frame_freq_ranges.append((min_frequency, max_frequency))
-                    aggregate_spw_lsrk_bw = '%.10fGHz' % (max_frequency - min_frequency)
-                    if (inputs.intent == 'TARGET') and (inputs.specmode in ('mfs', 'cont') and self.warn_missing_cont_ranges()):
-                        LOG.warning('No continuum frequency selection for Target Field %s SPW %s' % (inputs.field, spwid))
+                    aggregate_spw_lsrk_bw = f'{max_frequency - min_frequency:.10f}GHz'
+                    if (
+                        inputs.intent == 'TARGET'
+                        and inputs.specmode in ('mfs', 'cont')
+                        and self.warn_missing_cont_ranges()
+                    ):
+                        LOG.warning(
+                            'No continuum frequency selection for Target Field %s SPW %s', inputs.field, spwid
+                        )
             except Exception as e:
                 LOG.warning('Could not determine min/max frequency for spw %s. Exception: %s', spwid, str(e))
 
@@ -1810,10 +1922,8 @@ class ImageParamsHeuristics:
 
         return spw_ms_frame_freq_param, spw_ms_frame_chan_param, spw_ms_frame_freq_param_dict, spw_ms_frame_chan_param_dict, total_ms_frame_bw, aggregate_ms_frame_bw, aggregate_lsrk_bw
 
-    def get_channel_flags(self, msname, field, spw):
-        """
-        Determine channel flags for a given field and spw selection in one MS.
-        """
+    def get_channel_flags(self, msname, field, spw, real_spwid=None):
+        """Determine channel flags for a given field and spw selection in one MS."""
 
         # CAS-8997
         #
@@ -1828,7 +1938,10 @@ class ImageParamsHeuristics:
         # TODO refactor method signature to include data description ID
         #
         msDO = self.observing_run.get_ms(name=msname)
-        real_spwid = self.observing_run.virtual2real_spw_id(spw, self.observing_run.get_ms(msname))
+        if real_spwid is None:
+            real_spwid = self.observing_run.virtual2real_spw_id(spw, msDO)
+        if real_spwid is None:
+            return np.array([])
         spwDO = msDO.get_spectral_window(real_spwid)
         data_description_ids = {dd.id for dd in msDO.data_descriptions if dd.spw is spwDO}
         if len(data_description_ids) == 1:
@@ -1917,18 +2030,20 @@ class ImageParamsHeuristics:
 
         for msname in vis:
             ms = self.observing_run.get_ms(name=msname)
-            real_spw = str(self.observing_run.virtual2real_spw_id(spw, ms))
+            real_spw_ids = self._resolve_real_spw_ids(spw, ms)
+            if not real_spw_ids:
+                continue
 
             # Loop over mosaic fields and determine the channel flags per field.
             # Skip channels that have only partial pointing coverage.
             field_ids = self.field(intent=intent, field=field, vislist=[msname])[0].split(',')
             per_field_flagged_freq_ranges = []
             per_field_full_freq_ranges = []
-            for field_id in field_ids:
-
-                # For multi-tuning EBs, a field may be observed in just a subset of
-                # science spws. Filter out spws not applicable to this field.
-                spw_do = ms.get_spectral_window(real_spw)
+            for real_spwid in real_spw_ids:
+                real_spw = str(real_spwid)
+                spw_do = ms.get_spectral_window(real_spwid)
+                if spw_do is None:
+                    continue
                 field_dos = ms.get_fields(field, intent=intent)
                 # field(s) not in MS
                 if not field_dos:
@@ -1937,42 +2052,69 @@ class ImageParamsHeuristics:
                 if not [f for f in field_dos if spw_do in f.valid_spws and intent in spw_do.intents]:
                     continue
 
-                # Get the channel flags (uses virtual spw ID !)
-                channel_flags = self.get_channel_flags(msname, field_id, spw)
+                for field_id in field_ids:
+                    channel_flags = self.get_channel_flags(msname, field_id, spw, real_spwid=real_spwid)
 
-                # Get indices of unflagged channels
-                nfi = np.where(channel_flags == False)[0]
+                    # Get indices of unflagged channels
+                    nfi = np.where(channel_flags == False)[0]
 
-                # Use unflagged edge channels to determine LSRK frequency range
-                if nfi.shape != (0,):
-                    # Use the edges. Another heuristic will skip one extra channel later in the final frequency range.
-                    if frame in ('REST', 'SOURCE'):
-                        result = csu.advisechansel(msname=msname, fieldid=int(field_id), spwselection='%s:%d~%d' % (real_spw, nfi[0], nfi[-1]), getfreqrange=True, freqframe='SOURCE', ephemtable='TRACKFIELD')
-                    else:
-                        result = csu.advisechansel(msname=msname, fieldid=int(field_id), spwselection='%s:%d~%d' % (real_spw, nfi[0], nfi[-1]), getfreqrange=True, freqframe=frame)
-                    csu.done()
+                    # Use unflagged edge channels to determine LSRK frequency range
+                    if nfi.shape != (0,):
+                        # Use the edges. Another heuristic will skip one extra channel later in the final frequency range.
+                        flagged_sel = f'{real_spw}:{nfi[0]}~{nfi[-1]}'
+                        if frame in ('REST', 'SOURCE'):
+                            result = csu.advisechansel(
+                                msname=msname,
+                                fieldid=int(field_id),
+                                spwselection=flagged_sel,
+                                getfreqrange=True,
+                                freqframe='SOURCE',
+                                ephemtable='TRACKFIELD',
+                            )
+                        else:
+                            result = csu.advisechansel(
+                                msname=msname,
+                                fieldid=int(field_id),
+                                spwselection=flagged_sel,
+                                getfreqrange=True,
+                                freqframe=frame,
+                            )
+                        csu.done()
 
-                    f0_flagged = float(cqa.getvalue(cqa.convert(result['freqstart'], 'Hz'))[0])
-                    f1_flagged = float(cqa.getvalue(cqa.convert(result['freqend'], 'Hz'))[0])
+                        f0_flagged = float(cqa.getvalue(cqa.convert(result['freqstart'], 'Hz'))[0])
+                        f1_flagged = float(cqa.getvalue(cqa.convert(result['freqend'], 'Hz'))[0])
 
-                    per_field_flagged_freq_ranges.append((f0_flagged, f1_flagged))
-                    # The frequency range from advisechansel is from channel edge
-                    # to channel edge. To get the width, one needs to divide by the
-                    # number of channels in the selection.
-                    channel_widths.append((f1_flagged - f0_flagged) / (nfi[-1] - nfi[0] + 1))
+                        per_field_flagged_freq_ranges.append((f0_flagged, f1_flagged))
+                        # The frequency range from advisechansel is from channel edge
+                        # to channel edge. To get the width, one needs to divide by the
+                        # number of channels in the selection.
+                        channel_widths.append((f1_flagged - f0_flagged) / (nfi[-1] - nfi[0] + 1))
 
-                    # Also get the full ranges to trim the final LSRK range for
-                    # odd tunings near the LO range edges (PIPE-526).
-                    if frame in ('REST', 'SOURCE'):
-                        result = csu.advisechansel(msname=msname, fieldid=int(field_id), spwselection='%s' % (real_spw), getfreqrange=True, freqframe='SOURCE', ephemtable='TRACKFIELD')
-                    else:
-                        result = csu.advisechansel(msname=msname, fieldid=int(field_id), spwselection='%s' % (real_spw), getfreqrange=True, freqframe=frame)
-                    csu.done()
+                        # Also get the full ranges to trim the final LSRK range for
+                        # odd tunings near the LO range edges (PIPE-526).
+                        if frame in ('REST', 'SOURCE'):
+                            result = csu.advisechansel(
+                                msname=msname,
+                                fieldid=int(field_id),
+                                spwselection=real_spw,
+                                getfreqrange=True,
+                                freqframe='SOURCE',
+                                ephemtable='TRACKFIELD',
+                            )
+                        else:
+                            result = csu.advisechansel(
+                                msname=msname,
+                                fieldid=int(field_id),
+                                spwselection=real_spw,
+                                getfreqrange=True,
+                                freqframe=frame,
+                            )
+                        csu.done()
 
-                    f0_full = float(cqa.getvalue(cqa.convert(result['freqstart'], 'Hz'))[0])
-                    f1_full = float(cqa.getvalue(cqa.convert(result['freqend'], 'Hz'))[0])
+                        f0_full = float(cqa.getvalue(cqa.convert(result['freqstart'], 'Hz'))[0])
+                        f1_full = float(cqa.getvalue(cqa.convert(result['freqend'], 'Hz'))[0])
 
-                    per_field_full_freq_ranges.append((f0_full, f1_full))
+                        per_field_full_freq_ranges.append((f0_full, f1_full))
 
             # Calculate weighted intersection with threshold of 1.0 to avoid
             # edge channels that have drifted too much in LSRK or REST during
@@ -2006,12 +2148,11 @@ class ImageParamsHeuristics:
 
         return False
 
-    def get_bw_corr_factor(self, ms_do, spw, nchan):
-        """
-        Calculate effective bandwidth correction factor.
-        """
+    def get_bw_corr_factor(self, ms_do, spw, nchan, real_spwid=None):
+        """Calculate effective bandwidth correction factor."""
 
-        real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
+        if real_spwid is None:
+            real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
         spw_do = ms_do.get_spectral_window(real_spwid)
         spwchan = spw_do.num_channels
         physicalBW_of_1chan = float(spw_do.channels[0].getWidth().convert_to(measures.FrequencyUnits.HERTZ).value)
@@ -2074,171 +2215,308 @@ class ImageParamsHeuristics:
         for ms_index, msname in enumerate(vis):
             ms = self.observing_run.get_ms(name=msname)
             for intSpw in map(int, spw.split(',')):
-                try:
-                    real_spwid = self.observing_run.virtual2real_spw_id(intSpw, self.observing_run.get_ms(msname))
-                    spw_do = ms.get_spectral_window(real_spwid)
+                real_spw_ids = self._resolve_real_spw_ids(intSpw, ms)
+                ms_sens_bw = 0.0
+                for real_spwid in real_spw_ids:
+                    try:
+                        spw_do = ms.get_spectral_window(real_spwid)
+                        if spw_do is None:
+                            continue
 
-                    # For multi-tuning EBs, a field may be observed in just a subset of
-                    # science spws. Filter out spws not applicable to this field.
-                    field_dos = ms.get_fields(field, intent=intent)
-                    # field(s) not in MS
-                    if not field_dos:
-                        continue
-                    # spw not observed for the field(s)
-                    if not [f for f in field_dos if spw_do in f.valid_spws and intent in spw_do.intents]:
-                        continue
+                        # For multi-tuning EBs, a field may be observed in just a subset of
+                        # science spws. Filter out spws not applicable to this field.
+                        field_dos = ms.get_fields(field, intent=intent)
+                        # field(s) not in MS
+                        if not field_dos:
+                            continue
+                        # spw not observed for the field(s)
+                        if not [f for f in field_dos if spw_do in f.valid_spws and intent in spw_do.intents]:
+                            continue
 
-                    sens_bws[intSpw] = 0.0
-                    if (specmode == 'cube'):
-                        # Use the center channel selection
-                        if nbin != -1:
-                            chansel = '%d~%d' % (int((spw_do.num_channels - nbin) / 2.0), int((spw_do.num_channels + nbin) / 2.0) - 1)
-                            nchan_sel = nbin
+                        sens_key = intSpw if len(real_spw_ids) == 1 else f'{intSpw}:{real_spwid}'
+                        spw_sens_bw = 0.0
+                        if specmode == 'cube':
+                            # Use the center channel selection
+                            if nbin != -1:
+                                chansel = (
+                                    f'{int((spw_do.num_channels - nbin) / 2.0)}~'
+                                    f'{int((spw_do.num_channels + nbin) / 2.0) - 1}'
+                                )
+                                nchan_sel = nbin
+                            else:
+                                center_chan = int(spw_do.num_channels / 2.0)
+                                chansel = f'{center_chan}~{center_chan}'
+                                nchan_sel = 1
                         else:
-                            chansel = '%d~%d' % (int(spw_do.num_channels / 2.0), int(spw_do.num_channels / 2.0))
-                            nchan_sel = 1
-                    else:
-                        if spw_ms_frame_chan_param_dict.get(os.path.basename(msname), False):
-                            if spw_ms_frame_chan_param_dict[os.path.basename(msname)].get(str(intSpw), '') != '':
-                                # Use continuum frequency selection
-                                chansel = spw_ms_frame_chan_param_dict[os.path.basename(msname)][str(intSpw)]
-                                nchan_sel = np.sum([c[1]-c[0]+1 for c in [list(map(int, sel.split('~')))
-                                                                          for sel in chansel.split(';')]])
+                            ms_chansel = spw_ms_frame_chan_param_dict.get(os.path.basename(msname), {}).get(
+                                str(intSpw), ''
+                            )
+                            if len(real_spw_ids) == 1 and ms_chansel and '~' in ms_chansel and ':' not in ms_chansel:
+                                # Use continuum frequency selection (1-to-1 channel indices only)
+                                chansel = ms_chansel
+                                nchan_sel = np.sum(
+                                    [
+                                        c[1] - c[0] + 1
+                                        for c in (list(map(int, sel.split('~'))) for sel in chansel.split(';'))
+                                    ]
+                                )
                             else:
                                 # Use full spw (unflagged channels)
-                                channel_flags = self.get_channel_flags(msname, field, intSpw)
+                                channel_flags = self.get_channel_flags(msname, field, intSpw, real_spwid=real_spwid)
                                 nchan_unflagged = np.where(channel_flags == False)[0].shape[0]
                                 # Dummy selection
-                                chansel = '0~%d' % (nchan_unflagged - 1)
+                                chansel = f'0~{nchan_unflagged - 1}'
                                 nchan_sel = nchan_unflagged
-                        else:
-                            # Use full spw (unflagged channels)
-                            channel_flags = self.get_channel_flags(msname, field, intSpw)
+
+                        chansel_full = f'0~{spw_do.num_channels - 1}'
+                        eb_label = os.path.basename(msname).replace('.ms', '')
+
+                        # If necessary, calculate center field full spw sensitivity
+                        try:
+                            calc_sens = False
+                            if force_calc:
+                                # Reset flag to avoid clearing the dictionary several times
+                                force_calc = False
+                                local_known_sensitivities = {}
+                                LOG.info('Got manual request to recalculate sensitivities.')
+                                raise Exception('Got manual request to recalculate sensitivities.')
+                            if local_known_sensitivities['robust'] != robust:
+                                old_robust = local_known_sensitivities['robust']
+                                LOG.info(
+                                    'robust value changed (old: %.1f, new: %.1f). Re-calculating sensitivities.',
+                                    old_robust,
+                                    robust,
+                                )
+                                local_known_sensitivities = {}
+                                raise Exception(
+                                    f'robust value changed (old: {old_robust:.1f}, new: {robust:.1f}). '
+                                    'Re-calculating sensitivities.'
+                                )
+                            if local_known_sensitivities['uvtaper'] != uvtaper:
+                                old_uvtaper = local_known_sensitivities['uvtaper']
+                                LOG.info(
+                                    'uvtaper value changed (old: %s, new: %s). Re-calculating sensitivities.',
+                                    old_uvtaper,
+                                    uvtaper,
+                                )
+                                local_known_sensitivities = {}
+                                raise Exception(
+                                    f'uvtaper value changed (old: {old_uvtaper}, new: {uvtaper}). '
+                                    'Re-calculating sensitivities.'
+                                )
+                            cached = local_known_sensitivities[os.path.basename(msname)][field][intent][sens_key]
+                            center_field_full_spw_sensitivity = cqa.getvalue(
+                                cqa.convert(cached['sensitivityAllChans'], 'Jy/beam')
+                            )[0]
+                            nchan_unflagged = cached['nchanUnflagged']
+                            eff_ch_bw = cqa.getvalue(cqa.convert(cached['effChanBW'], 'Hz'))[0]
+                            spw_sens_bw = cqa.getvalue(cqa.convert(cached['sensBW'], 'Hz'))[0]
+                            sens_freq = cached['sensfreq']  # float, in Hz
+                            LOG.info(
+                                'Using previously calculated full SPW apparentsens value of %.3g Jy/beam'
+                                ' for EB %s Field %s Intent %s SPW %s',
+                                center_field_full_spw_sensitivity,
+                                eb_label,
+                                field,
+                                intent,
+                                sens_key,
+                            )
+                        except Exception:
+                            calc_sens = True
+                            center_field_full_spw_sensitivity, eff_ch_bw, spw_sens_bw, sens_freq = self.get_sensitivity(
+                                ms,
+                                center_field_ids[ms_index],
+                                intent,
+                                intSpw,
+                                chansel_full,
+                                specmode,
+                                cell,
+                                imsize,
+                                weighting,
+                                robust,
+                                uvtaper,
+                                real_spwid=real_spwid,
+                            )
+                            channel_flags = self.get_channel_flags(msname, field, intSpw, real_spwid=real_spwid)
                             nchan_unflagged = np.where(channel_flags == False)[0].shape[0]
-                            # Dummy selection
-                            chansel = '0~%d' % (nchan_unflagged - 1)
-                            nchan_sel = nchan_unflagged
+                            local_known_sensitivities['recalc'] = True
+                            local_known_sensitivities['robust'] = robust
+                            local_known_sensitivities['uvtaper'] = uvtaper
+                            ms_key = os.path.basename(msname)
+                            utils.set_nested_dict(
+                                local_known_sensitivities,
+                                (ms_key, field, intent, sens_key, 'sensitivityAllChans'),
+                                f'{center_field_full_spw_sensitivity:.3g} Jy/beam',
+                            )
+                            utils.set_nested_dict(
+                                local_known_sensitivities,
+                                (ms_key, field, intent, sens_key, 'nchanUnflagged'),
+                                nchan_unflagged,
+                            )
+                            utils.set_nested_dict(
+                                local_known_sensitivities,
+                                (ms_key, field, intent, sens_key, 'effChanBW'),
+                                f'{eff_ch_bw} Hz',
+                            )
+                            utils.set_nested_dict(
+                                local_known_sensitivities,
+                                (ms_key, field, intent, sens_key, 'sensBW'),
+                                f'{spw_sens_bw} Hz',
+                            )
+                            utils.set_nested_dict(
+                                local_known_sensitivities,
+                                (ms_key, field, intent, sens_key, 'sensfreq'),
+                                sens_freq,
+                            )
 
-                    chansel_full = '0~%d' % (spw_do.num_channels - 1)
-
-                    # If necessary, calculate center field full spw sensitivity
-                    try:
-                        calc_sens = False
-                        if force_calc:
-                            # Reset flag to avoid clearing the dictionary several times
-                            force_calc = False
-                            local_known_sensitivities = {}
-                            LOG.info('Got manual request to recalculate sensitivities.')
-                            raise Exception('Got manual request to recalculate sensitivities.')
-                        if local_known_sensitivities['robust'] != robust:
-                            LOG.info('robust value changed (old: %.1f, new: %.1f). Re-calculating sensitivities.' % (local_known_sensitivities['robust'], robust))
-                            local_known_sensitivities = {}
-                            raise Exception('robust value changed (old: %.1f, new: %.1f). Re-calculating sensitivities.' % (local_known_sensitivities['robust'], robust))
-                        if local_known_sensitivities['uvtaper'] != uvtaper:
-                            LOG.info('uvtaper value changed (old: %s, new: %s). Re-calculating sensitivities.' % (str(local_known_sensitivities['uvtaper']), str(uvtaper)))
-                            local_known_sensitivities = {}
-                            raise Exception('uvtaper value changed (old: %s, new: %s). Re-calculating sensitivities.' % (str(local_known_sensitivities['uvtaper']), str(uvtaper)))
-                        center_field_full_spw_sensitivity = cqa.getvalue(cqa.convert(local_known_sensitivities[os.path.basename(msname)][field][intent][intSpw]['sensitivityAllChans'], 'Jy/beam'))[0]
-                        nchan_unflagged = local_known_sensitivities[os.path.basename(msname)][field][intent][intSpw]['nchanUnflagged']
-                        eff_ch_bw = cqa.getvalue(cqa.convert(local_known_sensitivities[os.path.basename(msname)][field][intent][intSpw]['effChanBW'], 'Hz'))[0]
-                        sens_bws[intSpw] = cqa.getvalue(cqa.convert(local_known_sensitivities[os.path.basename(msname)][field][intent][intSpw]['sensBW'], 'Hz'))[0]
-                        sens_freq = local_known_sensitivities[os.path.basename(msname)][field][intent][intSpw]['sensfreq']  # float, in Hz
-                        LOG.info('Using previously calculated full SPW apparentsens value of %.3g Jy/beam'
-                                 ' for EB %s Field %s Intent %s SPW %s' % (center_field_full_spw_sensitivity,
-                                                                           os.path.basename(msname).replace('.ms', ''),
-                                                                           field, intent, str(intSpw)))
-                    except Exception as e:
-                        calc_sens = True
-                        center_field_full_spw_sensitivity, eff_ch_bw, sens_bws[intSpw], sens_freq = self.get_sensitivity(
-                            ms, center_field_ids[ms_index], intent, intSpw, chansel_full, specmode, cell, imsize, weighting, robust, uvtaper)
-                        channel_flags = self.get_channel_flags(msname, field, intSpw)
-                        nchan_unflagged = np.where(channel_flags == False)[0].shape[0]
-                        local_known_sensitivities['recalc'] = True
-                        local_known_sensitivities['robust'] = robust
-                        local_known_sensitivities['uvtaper'] = uvtaper
-                        utils.set_nested_dict(local_known_sensitivities, (os.path.basename(msname), field, intent,
-                                              intSpw, 'sensitivityAllChans'), '%.3g Jy/beam' % (center_field_full_spw_sensitivity))
-                        utils.set_nested_dict(local_known_sensitivities, (os.path.basename(
-                            msname), field, intent, intSpw, 'nchanUnflagged'), nchan_unflagged)
-                        utils.set_nested_dict(local_known_sensitivities, (os.path.basename(
-                            msname), field, intent, intSpw, 'effChanBW'), '%s Hz' % (eff_ch_bw))
-                        utils.set_nested_dict(local_known_sensitivities, (os.path.basename(msname), field,
-                                              intent, intSpw, 'sensBW'), '%s Hz' % (sens_bws[intSpw]))
-                        utils.set_nested_dict(local_known_sensitivities, (os.path.basename(msname),
-                                              field, intent, intSpw, 'sensfreq'), sens_freq)
-
-                    # Correct from full spw to channel selection
-                    if nchan_sel != nchan_unflagged:
-                        chansel_corrected_center_field_sensitivity = center_field_full_spw_sensitivity * (float(nchan_unflagged) / float(nchan_sel)) ** 0.5
-                        sens_bws[intSpw] = sens_bws[intSpw] * float(nchan_sel) / float(spw_do.num_channels)
-                        LOG.info('Channel selection bandwidth heuristic (nbin or findcont; (spw BW / nchan_sel BW) ** 0.5):'
-                                 ' Correcting sensitivity for EB %s Field %s SPW %s by %.3g from %.3g Jy/beam to'
-                                 ' %.3g Jy/beam' % (os.path.basename(msname).replace('.ms', ''), field, str(intSpw),
-                                                    (float(nchan_unflagged) / float(nchan_sel)) ** 0.5,
-                                                    center_field_full_spw_sensitivity,
-                                                    chansel_corrected_center_field_sensitivity))
-                    else:
-                        chansel_corrected_center_field_sensitivity = center_field_full_spw_sensitivity
-
-                    # Correct for effective bandwidth effects
-                    bw_corr_factor, physicalBW_of_1chan, effectiveBW_of_1chan, _ = self.get_bw_corr_factor(ms, intSpw, nchan_sel)
-                    center_field_sensitivity = chansel_corrected_center_field_sensitivity * bw_corr_factor
-                    if bw_corr_factor != 1.0:
-                        LOG.info('Effective BW heuristic: Correcting sensitivity for EB %s Field %s SPW %s by %.3g from %.3g Jy/beam to %.3g Jy/beam' % (os.path.basename(msname).replace('.ms', ''), field, str(intSpw), bw_corr_factor, chansel_corrected_center_field_sensitivity, center_field_sensitivity))
-
-                    if gridder == 'mosaic':
-                        field_list = [utils.dequote(x).strip() for x in field.split(',')]
-
-                        if "," in field:
-                            # Find the source name for the first matching field
-                            source_name_list = [
-                                f.source.name
-                                for f in ms.fields
-                                if utils.dequote(f.name).strip() in field_list and intent in f.intents
-                                ]
-                            source_name = ",".join(source_name_list)
+                        # Correct from full spw to channel selection
+                        if nchan_sel != nchan_unflagged:
+                            bw_scale = (float(nchan_unflagged) / float(nchan_sel)) ** 0.5
+                            chansel_corrected_center_field_sensitivity = center_field_full_spw_sensitivity * bw_scale
+                            spw_sens_bw = spw_sens_bw * float(nchan_sel) / float(spw_do.num_channels)
+                            LOG.info(
+                                'Channel selection bandwidth heuristic (nbin or findcont; (spw BW / nchan_sel BW) ** 0.5):'
+                                ' Correcting sensitivity for EB %s Field %s SPW %s by %.3g from %.3g Jy/beam to'
+                                ' %.3g Jy/beam',
+                                eb_label,
+                                field,
+                                sens_key,
+                                bw_scale,
+                                center_field_full_spw_sensitivity,
+                                chansel_corrected_center_field_sensitivity,
+                            )
                         else:
-                            source_name = [f.source.name
-                                           for f in ms.fields if utils.dequote(f.name) ==
-                                           utils.dequote(field) and intent in f.intents][0]
-                        # PIPE-1708: "Integer" source names consisting of just
-                        # digits cause confusion in the mosaic overlap factor
-                        # calculation. Adopting the "solution" of enquoting
-                        # such names.
-                        if source_name.isdigit():
-                            source_name = '"{}"'.format(source_name)
-                        diameter = np.median([a.diameter for a in ms.antennas])
-                        overlap_factor = mosaicoverlap.mosaicOverlapFactorMS(ms, source_name, intSpw, diameter)
-                        LOG.info('Dividing by mosaic overlap improvement factor of %s corrects sensitivity for EB %s'
-                                 ' Field %s SPW %s from %.3g Jy/beam to %.3g Jy/beam.'
-                                 '' % (overlap_factor, os.path.basename(msname).replace('.ms', ''), field, str(intSpw),
-                                       center_field_sensitivity, center_field_sensitivity / overlap_factor))
-                        center_field_sensitivity = center_field_sensitivity / overlap_factor
+                            chansel_corrected_center_field_sensitivity = center_field_full_spw_sensitivity
 
-                        if calc_sens and not center_only:
-                            # Calculate diagnostic sensitivities for first and last field
-                            first_field_id = min(int(i) for i in field_ids[ms_index].split(','))
-                            first_field_full_spw_sensitivity, first_field_eff_ch_bw, first_field_sens_bw, first_field_sens_freq = self.get_sensitivity(
-                                ms, first_field_id, intent, intSpw, chansel_full, specmode, cell, imsize, weighting, robust, uvtaper)
-                            first_field_sensitivity = first_field_full_spw_sensitivity * (
-                                float(nchan_unflagged) / float(nchan_sel)) ** 0.5 * bw_corr_factor / overlap_factor
-                            last_field_id = max(int(i) for i in field_ids[ms_index].split(','))
-                            last_field_full_spw_sensitivity, last_field_eff_ch_bw, last_field_sens_bw, last_field_sens_freq = self.get_sensitivity(
-                                ms, last_field_id, intent, intSpw, chansel_full, specmode, cell, imsize, weighting, robust, uvtaper)
-                            last_field_sensitivity = last_field_full_spw_sensitivity * (
-                                float(nchan_unflagged) / float(nchan_sel)) ** 0.5 * bw_corr_factor / overlap_factor
+                        ms_sens_bw += spw_sens_bw
+                        sens_bws[intSpw] = max(sens_bws.get(intSpw, 0.0), ms_sens_bw)
 
-                            LOG.info('Corrected sensitivities for EB %s, Field %s, SPW %s for the first, central, and'
-                                     ' last pointings are: %.3g / %.3g / %.3g Jy/beam'
-                                     '' % (os.path.basename(msname).replace('.ms', ''), field, str(real_spwid),
-                                           first_field_sensitivity, center_field_sensitivity, last_field_sensitivity))
+                        # Correct for effective bandwidth effects
+                        bw_corr_factor, physicalBW_of_1chan, effectiveBW_of_1chan, _ = self.get_bw_corr_factor(
+                            ms, intSpw, nchan_sel, real_spwid=real_spwid
+                        )
+                        center_field_sensitivity = chansel_corrected_center_field_sensitivity * bw_corr_factor
+                        if bw_corr_factor != 1.0:
+                            LOG.info(
+                                'Effective BW heuristic: Correcting sensitivity for EB %s Field %s SPW %s by %.3g '
+                                'from %.3g Jy/beam to %.3g Jy/beam',
+                                eb_label,
+                                field,
+                                sens_key,
+                                bw_corr_factor,
+                                chansel_corrected_center_field_sensitivity,
+                                center_field_sensitivity,
+                            )
 
-                    sensitivities.append(center_field_sensitivity)
-                    sens_freqs.append(sens_freq)
-                except Exception as e:
-                    # Simply pass as this could be a case of a source not
-                    # being present in the MS.
-                    pass
+                        if gridder == 'mosaic':
+                            field_list = [utils.dequote(x).strip() for x in field.split(',')]
+
+                            if ',' in field:
+                                # Find the source name for the first matching field
+                                source_name_list = [
+                                    f.source.name
+                                    for f in ms.fields
+                                    if utils.dequote(f.name).strip() in field_list and intent in f.intents
+                                ]
+                                source_name = ','.join(source_name_list)
+                            else:
+                                source_name = [
+                                    f.source.name
+                                    for f in ms.fields
+                                    if utils.dequote(f.name) == utils.dequote(field) and intent in f.intents
+                                ][0]
+                            # PIPE-1708: "Integer" source names consisting of just
+                            # digits cause confusion in the mosaic overlap factor
+                            # calculation. Adopting the "solution" of enquoting
+                            # such names.
+                            if source_name.isdigit():
+                                source_name = f'"{source_name}"'
+                            diameter = np.median([a.diameter for a in ms.antennas])
+                            overlap_factor = mosaicoverlap.mosaicOverlapFactorMS(ms, source_name, real_spwid, diameter)
+                            LOG.info(
+                                'Dividing by mosaic overlap improvement factor of %s corrects sensitivity for EB %s'
+                                ' Field %s SPW %s from %.3g Jy/beam to %.3g Jy/beam.',
+                                overlap_factor,
+                                eb_label,
+                                field,
+                                sens_key,
+                                center_field_sensitivity,
+                                center_field_sensitivity / overlap_factor,
+                            )
+                            center_field_sensitivity = center_field_sensitivity / overlap_factor
+
+                            if calc_sens and not center_only:
+                                # Calculate diagnostic sensitivities for first and last field
+                                first_field_id = min(int(i) for i in field_ids[ms_index].split(','))
+                                (
+                                    first_field_full_spw_sensitivity,
+                                    first_field_eff_ch_bw,
+                                    first_field_sens_bw,
+                                    first_field_sens_freq,
+                                ) = self.get_sensitivity(
+                                    ms,
+                                    first_field_id,
+                                    intent,
+                                    intSpw,
+                                    chansel_full,
+                                    specmode,
+                                    cell,
+                                    imsize,
+                                    weighting,
+                                    robust,
+                                    uvtaper,
+                                    real_spwid=real_spwid,
+                                )
+                                first_field_sensitivity = (
+                                    first_field_full_spw_sensitivity
+                                    * (float(nchan_unflagged) / float(nchan_sel)) ** 0.5
+                                    * bw_corr_factor
+                                    / overlap_factor
+                                )
+                                last_field_id = max(int(i) for i in field_ids[ms_index].split(','))
+                                (
+                                    last_field_full_spw_sensitivity,
+                                    last_field_eff_ch_bw,
+                                    last_field_sens_bw,
+                                    last_field_sens_freq,
+                                ) = self.get_sensitivity(
+                                    ms,
+                                    last_field_id,
+                                    intent,
+                                    intSpw,
+                                    chansel_full,
+                                    specmode,
+                                    cell,
+                                    imsize,
+                                    weighting,
+                                    robust,
+                                    uvtaper,
+                                    real_spwid=real_spwid,
+                                )
+                                last_field_sensitivity = (
+                                    last_field_full_spw_sensitivity
+                                    * (float(nchan_unflagged) / float(nchan_sel)) ** 0.5
+                                    * bw_corr_factor
+                                    / overlap_factor
+                                )
+
+                                LOG.info(
+                                    'Corrected sensitivities for EB %s, Field %s, SPW %s for the first, central, and'
+                                    ' last pointings are: %.3g / %.3g / %.3g Jy/beam',
+                                    eb_label,
+                                    field,
+                                    real_spwid,
+                                    first_field_sensitivity,
+                                    center_field_sensitivity,
+                                    last_field_sensitivity,
+                                )
+
+                        sensitivities.append(center_field_sensitivity)
+                        sens_freqs.append(sens_freq)
+                    except Exception:
+                        # Simply pass as this could be a case of a source not
+                        # being present in the MS.
+                        pass
 
         if (len(sensitivities) > 0):
 
@@ -2273,7 +2551,9 @@ class ImageParamsHeuristics:
         else:
             return sensitivity, eff_ch_bw, sens_bw, copy.deepcopy(local_known_sensitivities)
 
-    def get_sensitivity(self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper):
+    def get_sensitivity(
+        self, ms_do, field, intent, spw, chansel, specmode, cell, imsize, weighting, robust, uvtaper, real_spwid=None
+    ):
         """
         Get sensitivity for a field / spw / chansel combination from CASA's
         apparentsens method and a correction for effective channel widths
@@ -2284,7 +2564,8 @@ class ImageParamsHeuristics:
         Note: the input 'field' is a field id as an integer.
         """
 
-        real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
+        if real_spwid is None:
+            real_spwid = self.observing_run.virtual2real_spw_id(spw, ms_do)
         chansel_sensitivities = []
         chansel_centerfreqs = []
         sens_bw = 0.0
@@ -2332,7 +2613,8 @@ class ImageParamsHeuristics:
                 cstart, cstop = list(map(int, chanrange.split('~')))
                 nchan = cstop - cstart + 1
 
-                SCF, physicalBW_of_1chan, effectiveBW_of_1chan, _ = self.get_bw_corr_factor(ms_do, spw, nchan)
+                SCF, physicalBW_of_1chan, effectiveBW_of_1chan, _ = self.get_bw_corr_factor(
+                    ms_do, spw, nchan, real_spwid=real_spwid)
                 sens_bw += nchan * physicalBW_of_1chan
 
                 chansel_sensitivities.append(apparentsens_value)
