@@ -17,6 +17,7 @@ import scipy
 from casatasks import casalog
 from casatools import image as iatool
 
+import pipeline.domain.measures as measures
 import pipeline.hif.heuristics.findrefant as findrefant
 import pipeline.infrastructure as infrastructure
 from pipeline.infrastructure import casa_tools
@@ -1315,15 +1316,31 @@ def get_spw_eff_bandwidth(vis: str, target: str, observing_run: ObservingRun) ->
     ms = observing_run.get_ms(vis)
 
     for virtual_spwid in contdotdat:
-        cumulat_bw = 0.0
         if int(virtual_spwid) not in observing_run.virtual_science_spw_ids:
             continue
-        trans_spw = observing_run.virtual2real_spw_id(virtual_spwid, ms)
-        if trans_spw is None:
+        real_ids = observing_run.virtual2real_spw_ids(virtual_spwid, ms)
+        if not isinstance(real_ids, list):
+            single_id = observing_run.virtual2real_spw_id(virtual_spwid, ms)
+            real_ids = [single_id] if single_id is not None else []
+        if not real_ids:
             continue
-        for lo, hi in contdotdat[virtual_spwid]:
-            cumulat_bw += abs(hi - lo)
-        spweffbws[trans_spw] = float(cumulat_bw)
+        if len(real_ids) == 1:
+            cumulat_bw = sum(abs(hi - lo) for lo, hi in contdotdat[virtual_spwid])
+            spweffbws[real_ids[0]] = float(cumulat_bw)
+        else:
+            for trans_spw in real_ids:
+                spw_obj = ms.get_spectral_window(trans_spw)
+                if spw_obj is None:
+                    continue
+                min_ghz = float(spw_obj.min_frequency.convert_to(measures.FrequencyUnits.GIGAHERTZ).value)
+                max_ghz = float(spw_obj.max_frequency.convert_to(measures.FrequencyUnits.GIGAHERTZ).value)
+                cumulat_bw = 0.0
+                for lo, hi in contdotdat[virtual_spwid]:
+                    lo_clip = max(min(lo, hi), min_ghz)
+                    hi_clip = min(max(lo, hi), max_ghz)
+                    if lo_clip < hi_clip:
+                        cumulat_bw += hi_clip - lo_clip
+                spweffbws[trans_spw] = float(cumulat_bw)
 
     return spweffbws
 
