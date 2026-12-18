@@ -131,7 +131,7 @@ def test_read_fluxes_origin_ms_fallback(tmp_path):
 
 
 def _write_source_bin_list_to_bin(angular_rate_list, eos):
-    """Work around pyasdm 0.0.7 AngularRate.listToBin NameError (`angleList` typo) when writing fixtures."""
+    """Work around pyasdm 0.0.7/0.0.8 AngularRate.listToBin NameError (`angleList` typo) when writing fixtures."""
     from pyasdm.types import AngularRate
 
     list_dims = pyasdm.utils.getListDims(angular_rate_list)
@@ -151,7 +151,7 @@ def test_read_fluxes_via_pyasdm_bin(tmp_path):
     from pyasdm.types import AngularRate
 
     asdm = pyasdm.ASDM()
-    # pyasdm 0.0.7 has a typo (`angleList` instead of `angularRateList`) in AngularRate.listToBin
+    # pyasdm 0.0.7/0.0.8 have a typo (`angleList` instead of `angularRateList`) in AngularRate.listToBin
     # (fixed upstream on main in commit 1f50585, not yet in 0.0.7/0.0.8 releases). Patch only while
     # serializing the synthetic Source.bin fixture; the read path uses unmodified pyasdm.
     with mock.patch.object(AngularRate, 'listToBin', staticmethod(_write_source_bin_list_to_bin)):

@@ -93,7 +93,7 @@ intervals in VLA online flags:
   keeps binary/XML handling and `origin_ms` fallback consistent across pipeline modules.
 
 ### Caveats and Mitigations
-* **External dependency**: Adds `pyasdm>=0.0.7` to `pyproject.toml` and `pixi.lock`.
+* **External dependency**: Adds `pyasdm>=0.0.8` to `pyproject.toml` and `pixi.lock`.
 * **Cold parse time & in-memory XML DOM**: `pyasdm` `fromXML()` still parses XML via `xml.dom.minidom.parseString()`
   in pure Python rather than C-based `ElementTree`. Caching `ms.asdm_spw_mapping` on the `MeasurementSet`
   domain object avoids repeatedly re-parsing `SpectralWindow` and `DataDescription` across later task stages.
