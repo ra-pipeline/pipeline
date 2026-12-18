@@ -206,6 +206,9 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
             processing_intents=context.processing_intents,
             imaging_mode=imaging_mode
         )
+        # calc_sensitivities asks for the same channel flags once per robust and bandwidth mode
+        imageprecheck_heuristics.get_channel_flags = image_heuristics.get_channel_flags
+        image_heuristics.get_channel_flags = imageprecheck_heuristics.get_cached_channel_flags
 
         repr_target, repr_source, repr_spw, repr_freq, reprBW_mode, real_repr_target, \
             minAcceptableAngResolution, maxAcceptableAngResolution, maxAllowedBeamAxialRatio, \

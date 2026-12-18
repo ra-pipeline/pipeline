@@ -20,6 +20,7 @@ class ImagePreCheckHeuristics:
     def __init__(self, inputs):
         self.inputs = inputs
         self.context = inputs.context
+        self._channel_flags = {}
 
     # Below maxBR is the maxAllowedBeamAxialRatio that will be in the SBSummary table as of cycle 7
     # Note that axial ratio comparisons have been disabled for Cycle 7 (see PIPE-208).
@@ -132,6 +133,17 @@ class ImagePreCheckHeuristics:
             hm_robust_score_shortmsg = 'Requested beam falls in robust gap'
 
         return hm_robust, (hm_robust_score_value, hm_robust_score_longmsg, hm_robust_score_shortmsg), beamRatio_0p0, beamRatio_0p5, beamRatio_1p0, beamRatio_2p0
+
+    def get_cached_channel_flags(self, msname, field, spw):
+        """Channel flags of one field and spw selection in one MS, cached for the stage."""
+        key = (msname, field, spw)
+        if key not in self._channel_flags:
+            # from ImageParamsHeuristics.get_channel_flags, set in pipeline/hifa/tasks/imageprecheck/imageprecheck.py
+            flags = self.get_channel_flags(msname, field, spw)
+            if flags.size == 0:  # failed read, do not cache
+                return flags
+            self._channel_flags[key] = flags
+        return self._channel_flags[key]
 
     def synthesized_beams(self, image_heuristics, field, spwspec, robusts, pixperbeam=5.0, parallel='automatic'):
         """Synthesized beam per robust value from a single Briggs weight density pass (no makePSF)."""
