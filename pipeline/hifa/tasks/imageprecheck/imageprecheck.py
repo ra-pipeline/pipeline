@@ -316,8 +316,12 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
             repbw_beams = imageprecheck_heuristics.synthesized_beams(
                 image_heuristics, repr_field, str(repr_spw), robust_values_to_check, parallel=parallel)
 
-        aggbw_beams = imageprecheck_heuristics.synthesized_beams(
-            image_heuristics, repr_field, cont_spw, robust_values_to_check, parallel=parallel)
+        if reprBW_mode in ['nbin', 'repr_spw'] and cont_spw == str(repr_spw):
+            # both modes select the same data
+            aggbw_beams = repbw_beams
+        else:
+            aggbw_beams = imageprecheck_heuristics.synthesized_beams(
+                image_heuristics, repr_field, cont_spw, robust_values_to_check, parallel=parallel)
 
         for robust in robust_values_to_check:
             # Calculate nbin / reprBW sensitivity if necessary
