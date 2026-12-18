@@ -1,4 +1,4 @@
-from tests.testing_utils import PipelineTester, setup_flux_antennapos
+from tests.testing_utils import PipelineTester, require_dataset_dir, setup_flux_antennapos
 
 
 def test_2019_2_00093_S__uid___A001_X14c3_Xc33__regression(data_directory):
@@ -11,7 +11,7 @@ def test_2019_2_00093_S__uid___A001_X14c3_Xc33__regression(data_directory):
                                 uid___A002_Xe850fb_X36e4
                                 uid___A002_Xe850fb_X11e13
     """
-    test_directory = f'{data_directory}/alma_sd/2019.2.00093.S/'
+    test_directory = require_dataset_dir(data_directory, 'alma_sd/2019.2.00093.S')
     ref_directory = 'pl-regressiontest/2019.2.00093.S/'
 
     pt = PipelineTester(
@@ -34,7 +34,7 @@ def test_2019_1_01056_S__uid___A001_X1465_X1b44__regression(data_directory):
                                 uid___A002_Xe1d2cb_X11d0a
                                 uid___A002_Xe1f219_X6eeb
     """
-    test_directory = f'{data_directory}/alma_sd/2019.1.01056.S/'
+    test_directory = require_dataset_dir(data_directory, 'alma_sd/2019.1.01056.S')
     ref_directory = 'pl-regressiontest/2019.1.01056.S/'
 
     pt = PipelineTester(
@@ -57,7 +57,7 @@ def test_2016_1_01489_T__uid___A001_X898_Xda__regression(data_directory):
     EBs:                        uid___A002_Xbadc30_X43ee
                                 uid___A002_Xbaedce_X7694
     """
-    test_directory = f'{data_directory}/alma_sd/2016.1.01489.T/'
+    test_directory = require_dataset_dir(data_directory, 'alma_sd/2016.1.01489.T')
     ref_directory = 'pl-regressiontest/2016.1.01489.T/'
 
     pt = PipelineTester(

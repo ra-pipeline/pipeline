@@ -120,6 +120,43 @@ not actively maintained due to computing resource constraints and may have stale
 results or fail on current pipeline versions.
 :::
 
+#### Slow regression tests
+
+Slow tests resolve large raw datasets from `--data-directory`, `PIPELINE_TESTDATA_LARGE`, or CASA
+`datapath` (in that order) while comparing against `.results.txt` reference files on CASA
+`datapath` (`pipeline-testdata`). Tests whose dataset directory is not present locally are
+skipped automatically via `pytest.skip`.
+
+1. Fetch one dataset (or the full ~201 GB archive) from
+   [`ra-pipeline/pipeline-testdata-large`](https://huggingface.co/datasets/ra-pipeline/pipeline-testdata-large):
+
+   ```console
+   # Example: fetch VLA 15B-342 (~6.5 GB)
+   hf download ra-pipeline/pipeline-testdata-large --type dataset \
+       --include "vla/15B-342/**" --local-dir /path/to/pipeline-testdata-large
+
+   # Example: fetch VLASS SEIP/CCIP inputs (~2.2 GB, includes VLASS1Q.fits and split MS)
+   hf download ra-pipeline/pipeline-testdata-large --type dataset \
+       --include "vlass/**" --local-dir /path/to/pipeline-testdata-large
+   ```
+
+2. Add `/path/to/pipeline-testdata` (and optionally `/path/to/pipeline-testdata-large`) to
+   `datapath` in `~/.casa/config.py` (see {doc}`test_environment`).
+
+3. Run the selected test in a working directory using `pixi run`:
+
+   ```console
+   cd /my/workdir
+   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pixi run \
+       --manifest-path /path/to/pipeline/pyproject.toml \
+       python -m pytest -vv /path/to/pipeline/tests/regression/slow/vla_slow_test.py -k 15B_342
+   ```
+
+   If `pipeline-testdata-large` is not on CASA `datapath`, set `PIPELINE_TESTDATA_LARGE` or pass
+   `--data-directory=/path/to/pipeline-testdata-large`.
+   Note that `alma_if/E2E9.1.00061.S`, `alma_if/2019.1.01094.S`, and `vlass/cal` are not hosted
+   in `ra-pipeline/pipeline-testdata-large` and are skipped unless supplied locally.
+
 Select by node ID:
 
 ```console

@@ -1,19 +1,21 @@
 """This file contains slow regression-specific pytest configuration settings."""
 
+from __future__ import annotations
+
 import os
 
 import pytest
 
 
-@pytest.fixture(autouse=True, scope="module")
-def data_directory() -> str:
-    if hasattr(pytest, 'pytestconfig'):
-        big_data_dir = pytest.pytestconfig.getoption('--data-directory')
-    else:
-        big_data_dir = "/lustre/cv/projects/pipeline-test-data/regression-test-data/"
+@pytest.fixture(scope="module")
+def data_directory(request: pytest.FixtureRequest) -> str | None:
+    """Resolve the slow regression data root from --data-directory or PIPELINE_TESTDATA_LARGE."""
+    big_data_dir = request.config.getoption('--data-directory') or os.environ.get('PIPELINE_TESTDATA_LARGE')
+    if not big_data_dir:
+        return None
 
-    if not os.path.exists(big_data_dir):
-        print(f"Warning! The large dataset directory {big_data_dir} does not exist, so any long-running tests will fail.")
-    else:
-        print(f"Using: {big_data_dir} for data directory")
+    big_data_dir = os.path.abspath(os.path.expanduser(big_data_dir))
+    if not os.path.isdir(big_data_dir):
+        pytest.skip(f'Slow test data directory does not exist: {big_data_dir}')
+
     return big_data_dir

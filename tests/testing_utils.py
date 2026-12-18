@@ -36,6 +36,21 @@ def _current_test_output_dir() -> str | None:
     return re.sub(r'^test_?|_?regression$', '', node_name).strip('_') or None
 
 
+def require_dataset_dir(data_directory: str | None, subdir: str) -> str:
+    """Return a dataset subdirectory path from data_directory or CASA datapath, or skip if absent."""
+    if data_directory:
+        path = os.path.join(data_directory, subdir)
+    else:
+        path = casa_tools.utils.resolve(subdir)
+    if not os.path.isdir(path):
+        pytest.skip(
+            f'Dataset directory not found ({subdir}); fetch from '
+            'https://huggingface.co/datasets/ra-pipeline/pipeline-testdata-large and add to CASA datapath, '
+            'set PIPELINE_TESTDATA_LARGE, or pass --data-directory.'
+        )
+    return f'{path.rstrip(os.sep)}/'
+
+
 def ensure_working_dir(pt: PipelineTester) -> None:
     """Ensure the working directory exists for a PipelineTester instance.
 
