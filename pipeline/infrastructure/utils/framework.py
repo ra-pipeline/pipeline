@@ -23,7 +23,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pipeline.infrastructure as infrastructure
-from pipeline.infrastructure import daskhelpers, mpihelpers
+from pipeline.infrastructure import daskhelpers, mpihelpers, plotms
 from pipeline.infrastructure.jobrequest import JobRequest
 
 from .conversion import flatten, safe_split
@@ -383,6 +383,12 @@ def plotms_iterate(
     for merged_job, component_jobs in merged_results:
         # holds final name of png after any move operation
         dest_filenames = [job.kw['plotfile'] for job in component_jobs]
+        if plotms.is_disabled():
+            for job, destination in zip(component_jobs, dest_filenames):
+                if not os.path.exists(destination):
+                    job.execute()
+            continue
+
         # holds expected filenames after plotms has done any filename mangling
         src_filenames = []
 

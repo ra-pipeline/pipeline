@@ -18,6 +18,7 @@ dependencies = [
     "intervaltree~=3.2",
     "logutils~=0.3",
     "mako~=1.4",
+    "pillow",
     "pypubsub==4.0.7",
     # -- Optional & Tooling Dependencies --
     "bdsf~=1.14",
