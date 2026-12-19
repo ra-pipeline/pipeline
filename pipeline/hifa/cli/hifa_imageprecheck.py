@@ -3,7 +3,7 @@ import pipeline.h.cli.utils as utils
 
 # docstring and type hints: inherits from hifa.tasks.imageprecheck.imageprecheck.ImagePreCheckInputs.__init__
 @utils.cli_wrapper
-def hifa_imageprecheck(vis=None, desired_angular_resolution=None, calcsb=None, parallel=None):
+def hifa_imageprecheck(vis=None, desired_angular_resolution=None, calcsb=None, gous=None, parallel=None):
     """Select the optimal Briggs ``robust`` parameter and compute sensitivity estimates for science targets.
 
     Uses the representative source and spectral window associated with the PI-selected representative frequency,

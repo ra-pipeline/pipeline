@@ -107,11 +107,12 @@ class ImagePreCheckInputs(vdp.StandardInputs):
     processing_data_types = [DataType.REGCAL_CONTLINE_SCIENCE, DataType.REGCAL_CONTLINE_ALL, DataType.RAW]
 
     calcsb = vdp.VisDependentProperty(default=False)
+    gous = vdp.VisDependentProperty(default=False)
     parallel = vdp.VisDependentProperty(default='automatic')
     desired_angular_resolution = vdp.VisDependentProperty(default='')
 
     # docstring and type hints: supplements hifa_imageprecheck
-    def __init__(self, context, vis=None, desired_angular_resolution=None, calcsb=None, parallel=None):
+    def __init__(self, context, vis=None, desired_angular_resolution=None, calcsb=None, gous=None, parallel=None):
         """Initialize Inputs.
 
         Args:
@@ -129,6 +130,8 @@ class ImagePreCheckInputs(vdp.StandardInputs):
 
             calcsb: Force (re-)calculation of sensitivities and beams; defaults to False
 
+            gous: when 7m is present, still assess a range of robust
+
             parallel: Turn on CASA MPI parallel synthesis imaging (``PyParallelContSynthesisImager``).
                 If ``'automatic'``, parallel imaging is enabled only when running inside an active ``mpicasa`` session.
                 If ``True`` or ``'true'``, parallel imaging is requested; if no active ``mpicasa`` session is detected,
@@ -143,6 +146,7 @@ class ImagePreCheckInputs(vdp.StandardInputs):
         self.vis = vis
         self.desired_angular_resolution = desired_angular_resolution
         self.calcsb = calcsb
+        self.gous = gous
         self.parallel = parallel
 
 
@@ -165,6 +169,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
         cqa = casa_tools.quanta
 
         calcsb = inputs.calcsb
+        gous = inputs.gous
         parallel = inputs.parallel
 
         known_per_spw_cont_sensitivities_all_chan = context.per_spw_cont_sensitivities_all_chan
@@ -253,7 +258,7 @@ class ImagePreCheck(basetask.StandardTaskTemplate):
 
         # Get the array
         diameter = min([a.diameter for a in repr_ms.antennas])
-        if diameter == 7.0:
+        if diameter == 7.0 and not gous:
             array = '7m'
             robust_values_to_check = [0.5]
         else:
