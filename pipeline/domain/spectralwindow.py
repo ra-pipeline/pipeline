@@ -616,7 +616,7 @@ class SpectralWindowWithChannelSelection:
 
 
 def match_spw_basename(name1: str, name2: str) -> bool:
-    """Determines if one SPW name is a suffix of the other, indicating equivalent SPW configurations.
+    """Determines if one SPW name is a suffix of the other, indicating equivalent SPW configurations, of if not, if they share the group matching prefix.
 
     This function identifies spectral window settings that are functionally identical across different observation
     cycles, despite variations in naming conventions due to evolving metadata convention. The comparison is performed
@@ -640,7 +640,9 @@ def match_spw_basename(name1: str, name2: str) -> bool:
         name2: Second spectral window name for comparison
 
     Returns:
-        True if either name is a suffix of the other, False otherwise
+        True if either name is a suffix of the other, or if both have five
+         #-separated parts with the same first part (grouping id);
+        False otherwise
 
     Raises:
         ValueError: If either name is shorter than 5 characters (insufficient for reliable matching)
@@ -655,4 +657,10 @@ def match_spw_basename(name1: str, name2: str) -> bool:
         LOG.error(msg)
         raise ValueError(msg)
 
-    return name1.endswith(name2) or name2.endswith(name1)
+    if name1.endswith(name2) or name2.endswith(name1):
+        return True
+
+    # next check the grouping_id for a match
+    parts1 = name1.split('#')
+    parts2 = name2.split('#')
+    return len(parts1) == len(parts2) == 6 and parts1[0] == parts2[0]
