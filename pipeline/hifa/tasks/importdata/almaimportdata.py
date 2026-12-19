@@ -37,6 +37,13 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
     # sets threshold for polcal parallactic angle coverage. See PIPE-597
     minparang = vdp.VisDependentProperty(default=0.0)
     parallel = sessionutils.parallel_inputs_impl(default=False)
+    spwmatch = vdp.VisDependentProperty(default='strict')
+
+    @spwmatch.convert
+    def spwmatch(self, value):
+        if value not in ('strict', 'flexible'):
+            raise ValueError("spwmatch must be 'strict' or 'flexible'")
+        return value
 
     # docstring and type hints: supplements hifa_importdata
     def __init__(
@@ -58,6 +65,7 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
         datacolumns: dict[str, str] | None = None,
         minparang: float | None = None,
         parallel: bool | None = None,
+        spwmatch: str | None = None,
     ):
         """Initialize Inputs.
 
@@ -147,6 +155,10 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
                 Options: ``'automatic'``, ``'true'``, ``'false'``, ``True``, ``False``
 
                 Default: ``None`` (equivalent to ``False``)
+
+            spwmatch: SPW matching mode. ``'strict'`` (default) matches by name;
+                ``'flexible'`` also matches ambiguous or unmatched names by frequency
+                coverage and channel width, within a relative tolerance of 0.1.
         """
         super().__init__(context, vis=vis, output_dir=output_dir, asis=asis,
                          process_caldevice=process_caldevice, session=session,
@@ -156,6 +168,7 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
         self.dbservice = dbservice
         self.minparang = minparang
         self.parallel = parallel
+        self.spwmatch = spwmatch
 
 
 class ALMAImportDataResults(importdata.ImportDataResults):
@@ -177,6 +190,7 @@ class SerialALMAImportData(importdata.ImportData):
 
     def prepare(self, **parameters) -> Results:
         results = super().prepare()
+        results.spwmatch = self.inputs.spwmatch
 
         # If online flux services were requested but unavailable, signal an error
         # after weblog generation to stop the pipeline before the next task.

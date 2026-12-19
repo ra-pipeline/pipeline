@@ -1,6 +1,34 @@
+from types import SimpleNamespace
 from unittest import mock
+from unittest.mock import Mock, patch
 
 import pytest
+
+from pipeline.hifa.tasks.importdata.almaimportdata import ALMAImportDataInputs, ALMAImportDataResults
+
+
+@pytest.mark.parametrize('mode', [None, 'strict', 'flexible'])
+def test_spwmatch_input(mode, context):
+    inputs = ALMAImportDataInputs(context, vis='test.ms', spwmatch=mode)
+    assert inputs.spwmatch == (mode or 'strict')
+
+
+def test_spwmatch_input_validation(context):
+    with pytest.raises(ValueError, match='spwmatch'):
+        ALMAImportDataInputs(context, vis='test.ms', spwmatch='invalid')
+
+
+@pytest.mark.parametrize('mode', ['strict', 'flexible'])
+def test_spwmatch_result_merge(mode):
+    from pipeline.domain import ObservingRun
+
+    observing_run = ObservingRun()
+    ms = Mock()
+    results = ALMAImportDataResults(mses=[ms])
+    results.spwmatch = mode
+    with patch.object(observing_run, 'add_measurement_set') as add_ms:
+        results.merge_with_context(SimpleNamespace(observing_run=observing_run))
+    add_ms.assert_called_once_with(ms, spwmatch=mode)
 
 from pipeline.infrastructure.launcher import Context
 from pipeline.hifa.tasks.importdata import almaimportdata

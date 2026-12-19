@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import itertools
+import math
 import operator
 import os
 from typing import TYPE_CHECKING
@@ -11,6 +12,7 @@ import pipeline.infrastructure as infrastructure
 import pipeline.infrastructure.utils as utils
 
 from .datatype import TYPE_PRIORITY_ORDER
+from .measures import FrequencyUnits
 from .spectralwindow import match_spw_basename
 
 if TYPE_CHECKING:
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pipeline.domain import DataType, MeasurementSet
+    from .spectralwindow import SpectralWindow
 
 LOG = infrastructure.get_logger(__name__)
 
@@ -43,6 +46,55 @@ def sort_measurement_set(ms: MeasurementSet) -> tuple[int, datetime]:
         data_priority = len(TYPE_PRIORITY_ORDER)
     observation_start_time = utils.get_epoch_as_datetime(ms.start_time)
     return data_priority, observation_start_time
+
+
+def matchbyfreq(spw: SpectralWindow, candidates: Iterable[SpectralWindow],
+                tolerance: float = 0.1) -> SpectralWindow | None:
+    """Return the closest candidate SPW within a relative frequency tolerance.
+
+    Endpoint differences are divided by the input SPW's bandwidth; minimum and
+    maximum channel-width differences are divided by its maximum channel width.
+    Each difference must be at most ``tolerance``. Frequencies are compared in
+    Hz and only SPWs in the same frequency reference frame are comparable.
+    Qualifying candidates are ranked by the sum of squared relative differences;
+    ties retain candidate order.
+    """
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError('tolerance must be a finite non-negative number')
+
+    def properties(window):
+        low = float(window.min_frequency.to_units(FrequencyUnits.HERTZ))
+        high = float(window.max_frequency.to_units(FrequencyUnits.HERTZ))
+        widths = [abs(float(width)) for width in window.channels.chan_widths]
+        if not widths or not all(math.isfinite(value) for value in (low, high, *widths)):
+            return None
+        return low, high, min(widths), max(widths)
+
+    reference = properties(spw)
+    if reference is None or reference[1] <= reference[0] or reference[3] <= 0:
+        return None
+    bandwidth = reference[1] - reference[0]
+    channel_width = reference[3]
+    matches = []
+    for candidate in candidates:
+        if candidate.frame != spw.frame:
+            continue
+        values = properties(candidate)
+        if values is None or values[1] <= values[0] or values[3] <= 0:
+            continue
+        differences = (abs(values[0] - reference[0]) / bandwidth,
+                       abs(values[1] - reference[1]) / bandwidth,
+                       abs(values[2] - reference[2]) / channel_width,
+                       abs(values[3] - reference[3]) / channel_width)
+        if max(differences) <= tolerance:
+            matches.append((sum(difference ** 2 for difference in differences), candidate))
+
+    if not matches:
+        return None
+    if len(matches) > 1:
+        LOG.warning('Multiple frequency matches for SPW %s: %s; selecting the closest.',
+                    spw.name, ', '.join(candidate.name for _, candidate in matches))
+    return min(matches, key=lambda match: match[0])[1]
 
 
 class ObservingRun(object):
@@ -73,6 +125,7 @@ class ObservingRun(object):
         self.org_directions = {}
         self.virtual_science_spw_ids: dict[int, str] = {}  # PIPE-59/PIPE-123
         self.virtual_science_spw_names: dict[str, int] = {}  # PIPE-59/PIPE-123
+        self._flexible_spw_ids: dict[str, dict[int, int]] = {}
 
     @property
     def virtual_science_spw_shortnames(self) -> dict[str, str]:
@@ -93,14 +146,28 @@ class ObservingRun(object):
                 result[full_name] = full_name
         return result
 
-    def add_measurement_set(self, ms: MeasurementSet) -> None:
-        """Add a MeasurementSet to the ObservingRun."""
+    def add_measurement_set(self, ms: MeasurementSet, spwmatch: str = 'strict') -> None:
+        """Add a MeasurementSet, optionally matching ambiguous SPWs by frequency."""
+        if spwmatch not in ('strict', 'flexible'):
+            raise ValueError("spwmatch must be 'strict' or 'flexible'")
         if ms.basename in [m.basename for m in self.measurement_sets]:
             msg = f'{ms.name} is already in the pipeline context.'
             LOG.error(msg)
             raise Exception(msg)
 
         eb_name = os.path.basename(ms.name).replace('.ms', '')
+        flexible_ids = {}
+        # A representative SPW is needed for each existing virtual ID. Include
+        # SPWs already processed in this MS, for MSes containing duplicates.
+        representatives = {}
+        if spwmatch == 'flexible':
+            for existing_ms in self.measurement_sets:
+                for existing_spw in existing_ms.get_spectral_windows(science_windows_only=True):
+                    virtual_id = getattr(self, '_flexible_spw_ids', {}).get(existing_ms.basename, {}).get(existing_spw.id)
+                    if virtual_id is None:
+                        virtual_id = self.virtual_science_spw_names.get(existing_spw.name)
+                    if virtual_id is not None:
+                        representatives.setdefault(virtual_id, existing_spw)
 
         for s in ms.get_spectral_windows(science_windows_only=True):
             # Find all close-matching SPW names from the virtual-id->spw-name mapping table
@@ -109,6 +176,20 @@ class ObservingRun(object):
             matches = [name for name in self.virtual_science_spw_ids.values() if match_spw_basename(s.name, name)]
 
             match_count = len(matches)
+
+            if spwmatch == 'flexible' and match_count != 1:
+                candidate_ids = (set(self.virtual_science_spw_names[name] for name in matches)
+                                 if matches else set(representatives))
+                candidates = [representatives[virtual_id] for virtual_id in sorted(candidate_ids)
+                              if virtual_id in representatives]
+                matched_spw = matchbyfreq(s, candidates)
+                if matched_spw is None:
+                    matches = []
+                else:
+                    matched_id = next(virtual_id for virtual_id in sorted(candidate_ids)
+                                      if representatives.get(virtual_id) is matched_spw)
+                    matches = [self.virtual_science_spw_ids[matched_id]]
+                match_count = len(matches)
 
             if match_count == 1:
                 # Exactly one close match found
@@ -158,8 +239,17 @@ class ObservingRun(object):
                 self.virtual_science_spw_ids[new_virtual_spw_id] = s.name
                 self.virtual_science_spw_names[s.name] = new_virtual_spw_id
 
+            if spwmatch == 'flexible':
+                virtual_id = self.virtual_science_spw_names[s.name]
+                flexible_ids[s.id] = virtual_id
+                representatives.setdefault(virtual_id, s)
+
         self.measurement_sets.append(ms)
         self.measurement_sets.sort(key=sort_measurement_set)
+        if spwmatch == 'flexible':
+            if not hasattr(self, '_flexible_spw_ids'):
+                self._flexible_spw_ids = {}
+            self._flexible_spw_ids[ms.basename] = flexible_ids
 
     def get_ms(self, name: str = None, intent: str = None) -> MeasurementSet:
         """Returns the first measurement set matching the given identifier.
@@ -354,6 +444,10 @@ class ObservingRun(object):
         """
         spw_name = self.virtual_science_spw_ids.get(int(spw_id), None)
         if spw_name:
+            flexible_ids = getattr(self, '_flexible_spw_ids', {}).get(target_ms.basename)
+            if flexible_ids is not None:
+                return next((real_id for real_id, virtual_id in flexible_ids.items()
+                             if virtual_id == int(spw_id)), None)
             return self.get_real_spw_id_by_name(spw_name, target_ms)
         else:
             LOG.warning('Virtual SPW ID %s not found in the virtual SPW mapping table.', spw_id)
@@ -371,6 +465,9 @@ class ObservingRun(object):
             name of the given real spectral window ID in the given MS, or None
             if the spectral window name was not found.
         """
+        flexible_ids = getattr(self, '_flexible_spw_ids', {}).get(target_ms.basename)
+        if flexible_ids is not None:
+            return flexible_ids.get(int(spw_id))
         return self.get_virtual_spw_id_by_name(target_ms.get_spectral_window(int(spw_id)).name)
 
     def real2real_spw_id(self, spw_id: int | str, source_ms: MeasurementSet, target_ms: MeasurementSet) -> int | None:
@@ -496,9 +593,9 @@ class ObservingRun(object):
         return {ms.schedblock_id for ms in self.measurement_sets}
 
     @property
-    def execblock_ids(self) -> list[str]:
+    def execblock_ids(self) -> set[str]:
         """Return unique execution block ID(s) associated with the MSes in this observing run."""
-        return utils.deduplicate(ms.execblock_id for ms in self.measurement_sets)
+        return {ms.execblock_id for ms in self.measurement_sets}
 
     @property
     def observers(self) -> set[str]:
