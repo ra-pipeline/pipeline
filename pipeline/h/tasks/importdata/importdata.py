@@ -170,7 +170,7 @@ class ImportDataResults(basetask.Results):
         target = context.observing_run
         for ms in self.mses:
             LOG.info('Adding {0} to context'.format(ms.name))
-            target.add_measurement_set(ms, spwmatch=getattr(self, 'spwmatch', 'strict'))
+            target.add_measurement_set(ms, spwmatch_tolerance=getattr(self, 'spwmatch_tolerance', 0.0))
 
         if self.setjy_results:
             for result in self.setjy_results:

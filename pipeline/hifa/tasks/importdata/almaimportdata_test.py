@@ -7,28 +7,29 @@ import pytest
 from pipeline.hifa.tasks.importdata.almaimportdata import ALMAImportDataInputs, ALMAImportDataResults
 
 
-@pytest.mark.parametrize('mode', [None, 'strict', 'flexible'])
-def test_spwmatch_input(mode, context):
-    inputs = ALMAImportDataInputs(context, vis='test.ms', spwmatch=mode)
-    assert inputs.spwmatch == (mode or 'strict')
+@pytest.mark.parametrize('tolerance', [None, 0.0, 0.1])
+def test_spwmatch_tolerance_input(tolerance, context):
+    inputs = ALMAImportDataInputs(context, vis='test.ms', spwmatch_tolerance=tolerance)
+    assert inputs.spwmatch_tolerance == (0.0 if tolerance is None else tolerance)
 
 
-def test_spwmatch_input_validation(context):
-    with pytest.raises(ValueError, match='spwmatch'):
-        ALMAImportDataInputs(context, vis='test.ms', spwmatch='invalid')
+@pytest.mark.parametrize('tolerance', [-0.1, float('inf'), float('nan'), 'invalid'])
+def test_spwmatch_tolerance_input_validation(tolerance, context):
+    with pytest.raises(ValueError, match='spwmatch_tolerance'):
+        ALMAImportDataInputs(context, vis='test.ms', spwmatch_tolerance=tolerance)
 
 
-@pytest.mark.parametrize('mode', ['strict', 'flexible'])
-def test_spwmatch_result_merge(mode):
+@pytest.mark.parametrize('tolerance', [0.0, 0.1])
+def test_spwmatch_tolerance_result_merge(tolerance):
     from pipeline.domain import ObservingRun
 
     observing_run = ObservingRun()
     ms = Mock()
     results = ALMAImportDataResults(mses=[ms])
-    results.spwmatch = mode
+    results.spwmatch_tolerance = tolerance
     with patch.object(observing_run, 'add_measurement_set') as add_ms:
         results.merge_with_context(SimpleNamespace(observing_run=observing_run))
-    add_ms.assert_called_once_with(ms, spwmatch=mode)
+    add_ms.assert_called_once_with(ms, spwmatch_tolerance=tolerance)
 
 from pipeline.infrastructure.launcher import Context
 from pipeline.hifa.tasks.importdata import almaimportdata
