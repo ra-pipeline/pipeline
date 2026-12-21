@@ -75,6 +75,7 @@ instance/
 docs/_build*/**
 docs/source/_autosummary/**
 docs/source/_automodapi/**
+docs/source/_generated/**
 
 # CASA/Pipeline log files
 **/casa-*.log

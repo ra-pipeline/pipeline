@@ -1,0 +1,73 @@
+name: Sync Bitbucket PR Status
+
+on:
+  workflow_dispatch:
+    inputs:
+      event_key:
+        type: string
+        required: true
+      pr_id:
+        type: string
+        required: true
+      head:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+      title:
+        type: string
+        required: true
+      draft:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-bitbucket-pr-${{ inputs.pr_id }}
+  cancel-in-progress: false
+
+jobs:
+  sync-pr:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.MIRROR_PAT }}
+      GH_REPO: ${{ github.repository }}
+      BITBUCKET_URL: https://open-bitbucket.nrao.edu/scm/pipe/pipeline.git
+      EVENT_KEY: ${{ inputs.event_key }}
+      PR_ID: ${{ inputs.pr_id }}
+      HEAD_BRANCH: ${{ inputs.head }}
+      BASE_BRANCH: ${{ inputs.base }}
+      PR_TITLE: ${{ inputs.title }}
+      IS_DRAFT: ${{ inputs.draft }}
+    steps:
+      # workflow_dispatch checks out .github/scripts from main.
+      - name: Checkout sync scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Sync branches for PR
+        if: ${{ inputs.event_key == 'pr:opened' || inputs.event_key == 'pr:modified' || inputs.event_key == 'pr:merged' }}
+        shell: bash
+        run: |
+          args=(--setup-gh-auth --branch "$BASE_BRANCH")
+          if [[ "$EVENT_KEY" != "pr:merged" ]]; then
+            args+=(--branch "$HEAD_BRANCH")
+          fi
+          python3 .github/scripts/sync_bitbucket_refs.py "${args[@]}"
+
+      - name: Reconcile GitHub PR state
+        shell: bash
+        run: |
+          python3 .github/scripts/sync_bitbucket_prs.py \
+            --github-repo="$GH_REPO" \
+            --event-key="$EVENT_KEY" \
+            --pr-id="$PR_ID" \
+            --head="$HEAD_BRANCH" \
+            --base="$BASE_BRANCH" \
+            --title="$PR_TITLE" \
+            --draft="$IS_DRAFT"

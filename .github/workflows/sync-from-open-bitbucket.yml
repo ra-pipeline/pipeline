@@ -10,7 +10,8 @@ on:
         type: boolean
         default: true
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: sync-from-open-bitbucket
@@ -20,6 +21,13 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      # workflow_dispatch and schedule check out .github/scripts from main.
+      - name: Checkout sync scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Mirror branches and tags
         shell: bash
         env:
@@ -27,43 +35,11 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           GH_TOKEN: ${{ secrets.MIRROR_PAT }}
         run: |
-          mirror_dir=$(mktemp -d "$RUNNER_TEMP/bitbucket-mirror.XXXXXX")
-          git init --bare --quiet "$mirror_dir"
-
-          refspecs=('+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*')
-          fetched=false
-          delay=5
-          for attempt in 1 2 3 4; do
-            if git -C "$mirror_dir" \
-              -c http.lowSpeedLimit=1000 \
-              -c http.lowSpeedTime=30 \
-              -c http.postBuffer=524288000 \
-              fetch --quiet --no-tags "$BITBUCKET_URL" "${refspecs[@]}"; then
-              fetched=true
-              break
-            fi
-            if [[ "$attempt" -lt 4 ]]; then
-              echo "Fetch failed (attempt $attempt/4). Retrying in ${delay}s..." >&2
-              sleep "$delay"
-              delay=$((delay * 2))
-            fi
-          done
-
-          if [[ "$fetched" != true ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
-              echo "::warning::open-bitbucket.nrao.edu appears offline or unreachable. Skipping scheduled sync."
-              exit 0
-            fi
-            echo "::error::Failed to fetch from $BITBUCKET_URL after 4 attempts."
-            exit 1
-          fi
-
-          git -C "$mirror_dir" show-ref --verify refs/heads/main
-
-          gh auth setup-git
-          push_options=(--atomic --prune --porcelain)
+          args=(--prune --verify-main --setup-gh-auth)
           if [[ "$DRY_RUN" == true ]]; then
-            push_options+=(--dry-run)
+            args+=(--dry-run)
           fi
-          git -C "$mirror_dir" push "${push_options[@]}" \
-            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "${refspecs[@]}"
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            args+=(--skip-if-unreachable)
+          fi
+          python3 .github/scripts/sync_bitbucket_refs.py "${args[@]}"
