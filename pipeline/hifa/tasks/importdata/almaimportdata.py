@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import numbers
 import ssl
 import traceback
 import urllib
@@ -37,13 +39,13 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
     # sets threshold for polcal parallactic angle coverage. See PIPE-597
     minparang = vdp.VisDependentProperty(default=0.0)
     parallel = sessionutils.parallel_inputs_impl(default=False)
-    spwmatch = vdp.VisDependentProperty(default='strict')
+    spwmatch_tolerance = vdp.VisDependentProperty(default=0.0)
 
-    @spwmatch.convert
-    def spwmatch(self, value):
-        if value not in ('strict', 'flexible'):
-            raise ValueError("spwmatch must be 'strict' or 'flexible'")
-        return value
+    @spwmatch_tolerance.convert
+    def spwmatch_tolerance(self, value: float) -> float:
+        if not isinstance(value, numbers.Real) or not math.isfinite(value) or value < 0:
+            raise ValueError('spwmatch_tolerance must be a finite non-negative number')
+        return float(value)
 
     # docstring and type hints: supplements hifa_importdata
     def __init__(
@@ -65,7 +67,7 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
         datacolumns: dict[str, str] | None = None,
         minparang: float | None = None,
         parallel: bool | None = None,
-        spwmatch: str | None = None,
+        spwmatch_tolerance: float | None = 0.0,
     ):
         """Initialize Inputs.
 
@@ -156,9 +158,9 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
 
                 Default: ``None`` (equivalent to ``False``)
 
-            spwmatch: SPW matching mode. ``'strict'`` (default) matches by name;
-                ``'flexible'`` also matches ambiguous or unmatched names by frequency
-                coverage and channel width, within a relative tolerance of 0.1.
+            spwmatch_tolerance: Relative tolerance for matching ambiguous or unmatched
+                SPW names by frequency coverage and channel width. The default, 0,
+                disables frequency matching. A positive value enables it.
         """
         super().__init__(context, vis=vis, output_dir=output_dir, asis=asis,
                          process_caldevice=process_caldevice, session=session,
@@ -168,7 +170,7 @@ class ALMAImportDataInputs(importdata.ImportDataInputs):
         self.dbservice = dbservice
         self.minparang = minparang
         self.parallel = parallel
-        self.spwmatch = spwmatch
+        self.spwmatch_tolerance = spwmatch_tolerance
 
 
 class ALMAImportDataResults(importdata.ImportDataResults):
@@ -190,7 +192,7 @@ class SerialALMAImportData(importdata.ImportData):
 
     def prepare(self, **parameters) -> Results:
         results = super().prepare()
-        results.spwmatch = self.inputs.spwmatch
+        results.spwmatch_tolerance = self.inputs.spwmatch_tolerance
 
         # If online flux services were requested but unavailable, signal an error
         # after weblog generation to stop the pipeline before the next task.
