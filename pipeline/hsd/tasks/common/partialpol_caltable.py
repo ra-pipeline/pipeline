@@ -142,11 +142,12 @@ def _get_partialpol_channels(flag: np.ndarray) -> dict[int, np.ndarray]:
         row: pp_chans[pp_rows == row]
         for row in np.unique(pp_rows).tolist()
     }
-    LOG.info(
-        "Found %d rows with partially flagged data",
-        len(partialpol_channels)
-    )
-    LOG.trace("%s", partialpol_channels)
+    if len(partialpol_channels) > 0:
+        LOG.info(
+            "Found %d rows with partially flagged data",
+            len(partialpol_channels)
+        )
+        LOG.trace("%s", partialpol_channels)
 
     return partialpol_channels
 
