@@ -252,13 +252,8 @@ ca-certificates = ">=2026.10.23"
 poppler = "*"            # required by Pipeline
 imagemagick = "*"        # required by Pipeline (Jupyter notebook → RST conversion)
 
-[tool.pixi.pypi-options]
-extra-index-urls = [
-    "https://casa-pip.nrao.edu/repository/pypi-qt6/simple",
-    "https://casa-pip.nrao.edu/repository/pypi-qt5/simple",
-    "https://casa-pip.nrao.edu/repository/pypi-group/simple",
-]
-index-strategy = "unsafe-best-match"
+# NRAO PyPI indexes are scoped to the `nrao-index` feature below so environments
+# without it (e.g., `pypi`) resolve strictly from public PyPI.
 
 [tool.pixi.pypi-dependencies]
 # Install the current project in editable mode with 'dev' extras
@@ -363,6 +358,15 @@ OPENBLAS_NUM_THREADS = "1"
 PYTHONNOUSERSITE = "1"
 PYTHONPATH = "$PIXI_PROJECT_ROOT/scripts/stubs"
 
+# NRAO internal PyPI indexes for CASA snapshot/release wheels
+[tool.pixi.feature.nrao-index.pypi-options]
+extra-index-urls = [
+    "https://casa-pip.nrao.edu/repository/pypi-qt6/simple",
+    "https://casa-pip.nrao.edu/repository/pypi-qt5/simple",
+    "https://casa-pip.nrao.edu/repository/pypi-group/simple",
+]
+index-strategy = "unsafe-best-match"
+
 # Python versions and CASA branches are composed in the environments below.
 [tool.pixi.feature.py312.dependencies]
 python = ">=3.12.16,<3.13"
@@ -409,12 +413,14 @@ update-references = "python scripts/update_references.py"
 
 [tool.pixi.environments]
 # default + docs share a solve-group so the docs build always uses the same locked deps as the default runtime
-default = { features = ["casa674", "py312"], solve-group = "casa674-py312" }
-docs = { features = ["casa674", "docs"], solve-group = "casa674-py312" }
-casa674-py312 = ["casa674", "py312"]
-casa676-py312 = ["casa676", "py312"]
-casa676-py313 = ["casa676", "py313"]
-casa677-py312 = ["casa677", "py312"]
-casa677-py313 = ["casa677", "py313"]
-casa680-py312 = ["casa680", "py312"]
-casa680-py313 = ["casa680", "py313"]
+default = { features = ["nrao-index", "casa674", "py312"], solve-group = "casa674-py312" }
+docs = { features = ["nrao-index", "casa674", "docs"], solve-group = "casa674-py312" }
+casa674-py312 = ["nrao-index", "casa674", "py312"]
+casa676-py312 = ["nrao-index", "casa676", "py312"]
+casa676-py313 = ["nrao-index", "casa676", "py313"]
+casa677-py312 = ["nrao-index", "casa677", "py312"]
+casa677-py313 = ["nrao-index", "casa677", "py313"]
+casa680-py312 = ["nrao-index", "casa680", "py312"]
+casa680-py313 = ["nrao-index", "casa680", "py313"]
+# Public PyPI-only fallback (omits `nrao-index` so no casa-pip.nrao.edu URLs are queried)
+pypi = ["casa676", "py312"]
