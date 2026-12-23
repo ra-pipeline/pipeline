@@ -268,6 +268,7 @@ else:
         'inheritance.rst',
         'timeline*',
         'users_guide/whats-new-2027.md',
+        'devel/setup/public_network_setup.md',
         'devel/process/*',
         'devel/reference/*',
         'devel/misc/*',
