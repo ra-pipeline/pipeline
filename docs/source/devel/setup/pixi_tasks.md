@@ -105,12 +105,25 @@ tracks the latest supported CASA snapshot.
 * - `docs`
   - 6.7.4
   - 3.12 (docs extras)
+* - `pypi`
+  - 6.7.6
+  - 3.12 (public PyPI only)
 ```
 
 Select a non-default environment with `--environment` / `-e`:
 
 ```bash
 pixi run -e casa676-py312 test-unit
+```
+
+Use the `pypi` environment when `casa-pip.nrao.edu` is unreachable. It omits the
+`nrao-index` feature and resolves all Python packages (including `casatools`,
+`casatasks`, `casashell`, `casaplotms`, and `casampi`) strictly from public
+PyPI:
+
+```bash
+pixi install -e pypi --locked
+pixi run -e pypi test-unit
 ```
 
 ---
