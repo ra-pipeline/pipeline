@@ -19,7 +19,7 @@ from pipeline.infrastructure import casa_tasks
 from pipeline.infrastructure import casa_tools
 from pipeline.infrastructure import task_registry
 from pipeline.domain.datatable import OnlineFlagIndex
-from ..common import SingleDishResults
+from pipeline.hsd.tasks.common import SingleDishResults, get_partialpol_commands_caltable
 
 if TYPE_CHECKING:
     from numpy import generic
@@ -345,6 +345,22 @@ class SerialSDSkyCal(basetask.StandardTaskTemplate):
             LOG.warning(f"Error occurred during sdcal execution: {e}")
 
         has_caltable = os.path.exists(args['outfile'])
+
+        if has_caltable:
+            # flag partialpol calibration solutions
+            cmds = get_partialpol_commands_caltable(args['outfile'])
+            if len(cmds) > 0:
+                LOG.info("Found partialpol calibration solutions. Executing flagdata to flag them.")
+                args2 = {
+                    'vis': args['outfile'],
+                    'mode': 'list',
+                    'inpfile': cmds,
+                }
+                flagdata_job = casa_tasks.flagdata(**args2)
+                try:
+                    self._executor.execute(flagdata_job)
+                except Exception as e:
+                    LOG.warning(f"Error occurred during flagdata execution: {e}")
 
         # make a note of the current inputs state before we start fiddling
         # with it. This origin will be attached to the final CalApplication.
